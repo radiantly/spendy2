@@ -7,6 +7,9 @@ import "@fontsource-variable/geist-mono";
 import "./index.css";
 import App from "./App.tsx";
 
+// load fonts early
+for (const face of document.fonts) face.load().catch(() => {});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
