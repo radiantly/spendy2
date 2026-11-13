@@ -570,26 +570,13 @@ function TransactionsTable({
   }
 
   /**
-   * Whether `cell` can be edited and shows nothing, but for a note (see the
-   * columns' `note`). (What it edits can be more: an amount too small for
-   * its currency's usual decimals.)
-   */
-  function isEmpty(cell: CellPosition) {
-    const meta = columns[cell.column]!.meta!;
-    return meta.editor !== undefined && meta.display(rows[cell.row]!) === "";
-  }
-
-  /**
-   * What Enter does from `cell`, edited or not: makes the cell below (or
-   * above) active, editing it straight away if it's empty, as pressing it
-   * would. At the grid's edge, `cell` stays active.
+   * What Enter does from `cell` once it's been edited, or if it can't be:
+   * makes the cell below (or above) active, without editing it. At the
+   * grid's edge, `cell` stays active.
    */
   function enter(cell: CellPosition, up: boolean) {
     const next = move(collapsed(cell), { kind: "step", direction: up ? "up" : "down" }, size);
-    reveal(next.active);
-    if (!samePosition(next.active, cell) && isEmpty(next.active))
-      startEditing(next.active, { start: caretIn("text", 0) });
-    else setSelection(next);
+    select(next, next.active);
   }
 
   function finishEditing(cell: CellPosition, how: FinishHow) {
@@ -980,13 +967,16 @@ function TransactionsTable({
         reveal(active);
         startEditing(active, { text: "", start: caretIn("text", 0) });
       }
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      enter(active, event.shiftKey);
-    } else if (editor && event.key === "F2") {
+    } else if (editor && (event.key === "Enter" || event.key === "F2")) {
+      // Edits the active cell, a range's too, from the end of what it has.
+      // Enter ends the edit again, going on to the cell below (see CellInput).
       event.preventDefault();
       reveal(active);
       startEditing(active, { start: caretIn("text", editor.editText(rows[active.row]!).length) });
+    } else if (event.key === "Enter") {
+      // A cell that can't be edited: Enter goes on as it does from an edit.
+      event.preventDefault();
+      enter(active, event.shiftKey);
     } else if (editor && isTypedCharacter(event)) {
       event.preventDefault();
       reveal(active);
@@ -1083,12 +1073,14 @@ function TransactionsTable({
       }
       dragRef.current = { origin: cell, rows: false, textAnchor, ranging: false };
     } else {
-      // An empty cell has nothing to select, so pressing it edits it. Others
-      // are edited by pressing again once active (so a double-click edits).
+      // A press makes the cell active; a press on the active cell edits it
+      // (so a double-click edits). The active cell of a range is only left
+      // as the one cell selected.
       const edits =
         at !== null &&
-        (isEmpty(cell) ||
-          (selection !== null && !isRange(selection) && samePosition(selection.active, cell)));
+        selection !== null &&
+        !isRange(selection) &&
+        samePosition(selection.active, cell);
       // Moving focus here first ends any other edit, submitting it.
       focusGrid();
       if (edits) startEditing(cell, { start: caretIn("text", at) });

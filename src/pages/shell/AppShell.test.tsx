@@ -344,13 +344,12 @@ describe("TransactionsPage", () => {
     );
   });
 
-  it("shows an edited cell's new text at once, editing on into an empty cell below", async () => {
+  it("shows an edited cell's new text at once", async () => {
     await opened();
     // An edit before, so there's already one to undo, and unsaved changes.
     await editCounterparty("Café Lumen", "Café Lune");
     const remarks = await cellOf("Corner Market", REMARKS);
-    // Empty, it's edited straight away, as Café Lumen's below it will be.
-    await userEvent.click(remarks);
+    await userEvent.dblClick(remarks);
     await page.getByRole("textbox").fill("reimbursable");
 
     // What the cell shows once Enter's been handled, before the tasks it

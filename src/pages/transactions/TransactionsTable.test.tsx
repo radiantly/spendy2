@@ -640,7 +640,7 @@ describe("TransactionsTable", () => {
     it("edits remarks that are only the amount from nothing", async () => {
       await render(withDisplayAmounts());
 
-      await userEvent.click(text("(€987.60)"));
+      await userEvent.dblClick(text("(€987.60)"));
 
       const input = page.getByRole("textbox", { name: "Remarks" });
       await expect.element(input).toHaveValue("");
@@ -699,10 +699,21 @@ describe("TransactionsTable", () => {
       await expect.element(text("Transfer from Savings.")).not.toBeInTheDocument();
     });
 
-    it("leaves a cell with only a note edited at once when pressed, as an empty one is", async () => {
+    it("only makes a cell with only a note active when pressed, as any other", async () => {
       await render(table(CATEGORIES, transfers()));
 
       await userEvent.click(text("Transfer to Savings."));
+
+      expect(activeCell()).toBe(cellOf("Shop 2", REMARKS).element());
+      await expect.element(grid()).toHaveFocus();
+      expect(input().query()).toBeNull();
+      await expect.element(text("Transfer to Savings.")).toBeVisible();
+    });
+
+    it("edits a cell with only a note from nothing, the note gone", async () => {
+      await render(table(CATEGORIES, transfers()));
+
+      await userEvent.dblClick(text("Transfer to Savings."));
 
       await expect.element(input()).toHaveFocus();
       expect(input().element()).toHaveProperty("value", "");
@@ -721,7 +732,7 @@ describe("TransactionsTable", () => {
       expect(textSelection()).toEqual([3, 3]);
     });
 
-    it("only makes a cell with something in it active on a click", async () => {
+    it("only makes a cell active on a click", async () => {
       await renderTable();
 
       await userEvent.click(cellOf("Corner Market", COUNTERPARTY));
@@ -731,11 +742,15 @@ describe("TransactionsTable", () => {
       await expect.element(input()).not.toBeInTheDocument();
     });
 
-    it("edits an empty cell straight away on a click", async () => {
+    it("only makes an empty cell active on a click too, editing it on the next", async () => {
       await renderTable();
 
       await userEvent.click(cellOf("Corner Market", REMARKS));
 
+      expect(activeCell()).toBe(cellOf("Corner Market", REMARKS).element());
+      await expect.element(grid()).toHaveFocus();
+      expect(input().query()).toBeNull();
+      await userEvent.click(cellOf("Corner Market", REMARKS));
       await expect.element(input()).toHaveFocus();
       expect(input().element()).toHaveProperty("value", "");
     });
@@ -1056,16 +1071,17 @@ describe("TransactionsTable", () => {
       expect(activeCell()).toBe(cellOf("Shop 1", COUNTERPARTY).element());
     });
 
-    it("edits an empty cell below straight away after Enter", async () => {
+    it("only makes the cell below active after Enter, though it's empty", async () => {
       await renderTable();
-      await userEvent.click(cellOf("Corner Market", REMARKS));
+      await userEvent.dblClick(cellOf("Corner Market", REMARKS));
       await input().fill("Weekly shop");
 
       await userEvent.keyboard("{Enter}");
 
-      await expect.element(input()).toHaveFocus();
-      expect(input().element()).toHaveProperty("value", "");
+      await expect.element(grid()).toHaveFocus();
+      expect(input().query()).toBeNull();
       expect(activeCell()).toBe(cellOf("Shop 1", REMARKS).element());
+      // What's typed there still edits it, so a column can be filled in.
       await userEvent.keyboard("Rent{Enter}");
       expect(onCommit).toHaveBeenLastCalledWith([
         { id: "t1", field: "remarks", patch: { remarks: "Rent" } },
@@ -1294,46 +1310,50 @@ describe("TransactionsTable", () => {
       },
     );
 
-    it("edits a zero amount on a press, as an empty cell, from an empty number", async () => {
+    it("edits a zero amount from an empty number", async () => {
       await renderWithAmount(0);
 
-      await userEvent.click(cellOf("Corner Market", AMOUNT));
+      await userEvent.dblClick(cellOf("Corner Market", AMOUNT));
 
       await expect.element(amountInput()).toHaveFocus();
       expect([currency().value, amount().value]).toEqual(["USD", ""]);
     });
 
-    it("edits an amount that rounds to zero on a press, showing it exactly", async () => {
+    it("edits an amount that rounds to zero showing it exactly", async () => {
       await renderWithAmount(33, 4);
 
-      await userEvent.click(cellOf("Corner Market", AMOUNT));
+      await userEvent.dblClick(cellOf("Corner Market", AMOUNT));
 
       await expect.element(amountInput()).toHaveFocus();
       expect(amount().value).toBe("+0.0033");
     });
 
-    it("edits a zero amount when Enter moves onto it", async () => {
+    it("only makes a zero amount active when Enter moves onto it", async () => {
       await renderWithAmount(0, 2, 1);
       await makeActive("Corner Market", AMOUNT);
 
-      await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard("{Enter}{Enter}");
 
-      await expect.element(amountInput()).toHaveFocus();
+      await expect.element(grid()).toHaveFocus();
+      expect(amountInput().query()).toBeNull();
       expect(activeCell()).toBe(cellOf("Shop 1", AMOUNT).element());
     });
 
     it("doesn't commit a zero amount left empty", async () => {
       await renderWithAmount(0);
-      await userEvent.click(cellOf("Corner Market", AMOUNT));
+      await userEvent.dblClick(cellOf("Corner Market", AMOUNT));
+      await expect.element(amountInput()).toHaveFocus();
 
       await userEvent.keyboard("{Enter}");
 
+      expect(amountInput().query()).toBeNull();
       expect(onCommit).not.toHaveBeenCalled();
     });
 
     it("commits a zero amount's new currency, still 0", async () => {
       await renderWithAmount(0);
-      await userEvent.click(cellOf("Corner Market", AMOUNT));
+      await userEvent.dblClick(cellOf("Corner Market", AMOUNT));
+      await expect.element(amountInput()).toHaveFocus();
 
       await userEvent.keyboard("EUR{Enter}");
 
@@ -1459,27 +1479,24 @@ describe("TransactionsTable", () => {
       expect((input().element() as HTMLInputElement).selectionStart).toBe("Corner Market".length);
     });
 
-    it("moves down with Enter, only making a cell with something in it active", async () => {
-      await activate("Corner Market", COUNTERPARTY);
+    it.each([
+      ["Enter", "{Enter}"],
+      ["Shift+Enter", "{Shift>}{Enter}{/Shift}"],
+    ])("starts editing with %s, caret at the end, staying on the cell", async (_, keys) => {
+      await activate("Shop 1", COUNTERPARTY);
+      // Found by its text, which an input has in its place while it's edited.
+      const cell = cellOf("Shop 1", COUNTERPARTY).element();
 
-      await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard(keys);
 
-      expect(activeCell()).toBe(cellOf("Shop 1", COUNTERPARTY).element());
-      expect(input().query()).toBeNull();
-      await expect.element(grid()).toHaveFocus();
+      await expect.element(input()).toHaveFocus();
+      expect(input().element()).toHaveProperty("value", "Shop 1");
+      expect(textSelection()).toEqual(["Shop 1".length, "Shop 1".length]);
+      expect(activeCell()).toBe(cell);
     });
 
-    it("moves up with Shift+Enter", async () => {
-      await activate("Shop 2", COUNTERPARTY);
-
-      await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
-
-      expect(activeCell()).toBe(cellOf("Shop 1", COUNTERPARTY).element());
-      expect(input().query()).toBeNull();
-    });
-
-    it("edits an empty cell moved onto with Enter", async () => {
-      await activate("Corner Market", CATEGORY);
+    it("starts editing an empty cell with Enter, as any other", async () => {
+      await activate("Shop 1", CATEGORY);
 
       await userEvent.keyboard("{Enter}");
 
@@ -1488,32 +1505,48 @@ describe("TransactionsTable", () => {
       expect(activeCell()).toBe(cellOf("Shop 1", CATEGORY).element());
     });
 
-    it("edits an empty cell moved onto with Shift+Enter", async () => {
-      await activate("Shop 2", CATEGORY);
+    it("leaves the edit with a second Enter for the cell below, which it doesn't edit", async () => {
+      await activate("Corner Market", CATEGORY);
 
-      await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+      await userEvent.keyboard("{Enter}{Enter}");
 
-      await expect.element(combobox()).toHaveFocus();
+      // Shop 1's category is empty.
+      await expect.element(grid()).toHaveFocus();
+      expect(combobox().query()).toBeNull();
       expect(activeCell()).toBe(cellOf("Shop 1", CATEGORY).element());
+      expect(onCommit).not.toHaveBeenCalled();
     });
 
-    it("stays on the first row with Shift+Enter, without editing", async () => {
+    it("leaves the edit with a second Shift+Enter for the cell above, which it doesn't edit", async () => {
+      await activate("Shop 2", CATEGORY);
+
+      await userEvent.keyboard("{Shift>}{Enter}{Enter}{/Shift}");
+
+      await expect.element(grid()).toHaveFocus();
+      expect(combobox().query()).toBeNull();
+      expect(activeCell()).toBe(cellOf("Shop 1", CATEGORY).element());
+      expect(onCommit).not.toHaveBeenCalled();
+    });
+
+    it("stays on the first row when Shift+Enter leaves its edit", async () => {
       await activate("Corner Market", REMARKS);
 
-      await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+      await userEvent.keyboard("{Shift>}{Enter}{Enter}{/Shift}");
 
+      await expect.element(grid()).toHaveFocus();
       expect(activeCell()).toBe(cellOf("Corner Market", REMARKS).element());
       expect(input().query()).toBeNull();
     });
 
-    it("moves down from the active cell with Enter, dropping the range", async () => {
+    it("edits the active cell with Enter, dropping the range", async () => {
       await activate("Corner Market", DATE);
       await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowDown}{/Shift}");
 
       await userEvent.keyboard("{Enter}");
 
-      expect(activeCell()).toBe(cellOf("Shop 1", DATE).element());
-      expect(selectedCells()).toEqual([cellOf("Shop 1", DATE).element()]);
+      await expect.element(input()).toHaveFocus();
+      expect(activeCell()).toBe(cellOf("Corner Market", DATE).element());
+      expect(selectedCells()).toEqual([cellOf("Corner Market", DATE).element()]);
     });
 
     it("replaces the content with what's typed", async () => {
@@ -3773,7 +3806,8 @@ describe("TransactionsTable", () => {
     });
 
     it("keeps selecting text when the drag goes past the table's last column", async () => {
-      await renderTable();
+      // Active, so the press edits it.
+      await activate("Corner Market", REMARKS);
       const remarks = cellOf("Corner Market", REMARKS).element();
       const box = remarks.getBoundingClientRect();
       const past = { x: box.right + 50, y: box.top + box.height / 2 };
