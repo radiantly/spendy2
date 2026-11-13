@@ -992,9 +992,9 @@ describe("OverviewPage", () => {
       await opened();
 
       await userEvent.click(page.getByRole("button", { name: "Custom" }));
-      const from = page.getByLabelText("From");
+      const from = page.getByLabelText("From").shown();
       await expect.element(from).toHaveValue("2026-10-01");
-      await expect.element(page.getByLabelText("To")).toHaveValue("2026-10-31");
+      await expect.element(page.getByLabelText("To").shown()).toHaveValue("2026-10-31");
 
       await userEvent.fill(from, "2026-09-01");
 
@@ -1010,8 +1010,8 @@ describe("OverviewPage", () => {
 
       await userEvent.click(page.getByRole("button", { name: "Custom" }));
 
-      const from = rect(page.getByLabelText("From"));
-      const to = rect(page.getByLabelText("To"));
+      const from = rect(page.getByLabelText("From").shown());
+      const to = rect(page.getByLabelText("To").shown());
       expect(from.left).toBe(heading.left);
       expect(to.top).toBe(from.top);
       expect(to.left).toBeGreaterThan(from.right);
@@ -1023,22 +1023,22 @@ describe("OverviewPage", () => {
       const before = rect(region("Spent")).top;
 
       await userEvent.click(page.getByRole("button", { name: "Custom" }));
-      await expect.element(page.getByLabelText("From")).toBeVisible();
+      await expect.element(page.getByLabelText("From").shown()).toBeVisible();
       expect(rect(region("Spent")).top).toBe(before);
 
       await userEvent.click(page.getByRole("button", { name: "This month" }));
-      await expect.element(page.getByLabelText("From")).not.toBeInTheDocument();
+      await expect.element(page.getByLabelText("From").shown()).not.toBeInTheDocument();
       expect(rect(region("Spent")).top).toBe(before);
     });
 
     it("goes back to the heading for a preset", async () => {
       await opened();
       await userEvent.click(page.getByRole("button", { name: "Custom" }));
-      await expect.element(page.getByLabelText("From")).toBeVisible();
+      await expect.element(page.getByLabelText("From").shown()).toBeVisible();
 
       await userEvent.click(page.getByRole("button", { name: "Last month" }));
 
-      expect(page.getByLabelText("From").query()).toBeNull();
+      expect(page.getByLabelText("From").shown().query()).toBeNull();
       await expect
         .element(page.getByRole("heading", { level: 1 }))
         .toMatchTextContent("September 2026");

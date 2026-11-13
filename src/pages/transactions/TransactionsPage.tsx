@@ -23,6 +23,7 @@ import { today } from "../../lib/period.ts";
 import { useRates } from "../../lib/rates/load.ts";
 import { chunksFor } from "../../lib/rates/rates.ts";
 import { useUndoRedo } from "../shell/historyKeys.ts";
+import { useSharedView } from "../shell/sharedView.ts";
 import ActionBar from "./ActionBar.tsx";
 import { amountTotals } from "./amountTotal.ts";
 import { ColumnMenu, TableMenu } from "./ColumnMenus.tsx";
@@ -46,7 +47,6 @@ import TransactionsTable, {
   type TransactionChange,
 } from "./TransactionsTable.tsx";
 import {
-  DEFAULT_VIEW,
   filterValues,
   shownRows,
   sortOrder,
@@ -96,8 +96,9 @@ function TransactionsPage() {
   const undoOrRedo = useUndoRedo(history);
   // The table's columns fit from md; narrower, the transactions are a list.
   const tableFits = useBreakpoint("md");
-  // How the table's header menus sort and filter the transactions.
-  const [view, setView] = useState(DEFAULT_VIEW);
+  // How the table's header menus sort and filter the transactions: the
+  // dates as the overview shows them, and the other way round (see SharedView).
+  const { transactionsView: view, setTransactionsView: setView } = useSharedView();
   // The transactions the table shows. Their order is worked out again when
   // the view's sort is set, or when the rows are read again, and which of
   // them are hidden when the view changes at all, but neither when an edit
@@ -118,11 +119,15 @@ function TransactionsPage() {
       </p>
     );
 
-  if (loaded === undefined) return <TransactionsLoader message="Loading transactions…" />;
+  // Nor are they shown before the period they start on is known.
+  if (loaded === undefined || view === null)
+    return <TransactionsLoader message="Loading transactions…" />;
 
   const accounts = loaded.accounts.map(({ name }) => name);
   const categories = loaded.categories.map(({ name }) => name);
   const names = { accounts, categories };
+  // The view's filters go by the accounts' currencies too.
+  const viewNames = { accounts: loaded.accounts, categories };
   const { currencies } = loaded;
   // Each transaction's amount in the currency its account displays in: by
   // the exchange rates where no conversion is stored, once they've arrived.
@@ -139,8 +144,8 @@ function TransactionsPage() {
     current = {
       view,
       read: loaded.read,
-      order: sortOrder(loaded.rows, view.sort, names, rates),
-      hidden: viewHidden(loaded.rows, view, names, today()),
+      order: sortOrder(loaded.rows, view.sort, viewNames, rates),
+      hidden: viewHidden(loaded.rows, view, viewNames, today()),
       arrived: loaded.arrived.length,
     };
   } else if (current.view !== view || current.arrived < loaded.arrived.length) {
@@ -148,11 +153,11 @@ function TransactionsPage() {
     current = {
       ...current,
       view,
-      order: withArrived(current.order, arrived, loaded.rows, view.sort, names, rates),
+      order: withArrived(current.order, arrived, loaded.rows, view.sort, viewNames, rates),
       hidden:
         current.view === view
-          ? withHidden(current.hidden, arrived, loaded.rows, view, names, today())
-          : viewHidden(loaded.rows, view, names, today()),
+          ? withHidden(current.hidden, arrived, loaded.rows, view, viewNames, today())
+          : viewHidden(loaded.rows, view, viewNames, today()),
       arrived: loaded.arrived.length,
     };
   }
@@ -160,7 +165,7 @@ function TransactionsPage() {
   // One removed since (an add undone) keeps its place, for if it comes back.
   const { rows, numbers } = shownRows(loaded.rows, current.order, current.hidden, loaded.removed);
   const transactions = existing(loaded);
-  const values = filterValues(transactions, names);
+  const values = filterValues(transactions, viewNames);
 
   /** The transaction with `id`, as it's been read or changed since. */
   const transactionOf = (id: string) => loaded.rows[loaded.positions.get(id)!]!;

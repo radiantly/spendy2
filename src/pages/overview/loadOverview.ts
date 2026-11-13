@@ -55,8 +55,6 @@ export const RECENT_COUNT = 7;
 export type MonthTotals = MonthlyTotals & { inPeriod: boolean };
 
 export type Overview = {
-  /** The period asked for, or else the one it starts on (see `loadOverview`). */
-  choice: PeriodChoice;
   period: Period;
   /** The display currency the overview is in: the one asked for, or else the most used. */
   currency: string;
@@ -116,11 +114,21 @@ async function startingChoice(database: Database, today: NaiveDate): Promise<Per
 }
 
 /**
+ * `startingChoice` as a query: the period the overview starts on, and with
+ * it the transactions' dates (see SharedViewProvider). This month, or else
+ * last month, the first with any transactions, or else all time.
+ */
+export function startingChoiceQuery(database: Database, today: NaiveDate) {
+  return queryOptions({
+    queryKey: [...databaseKey(database), "startingChoice", today],
+    queryFn: () => startingChoice(database, today),
+  });
+}
+
+/**
  * Everything the overview shows for `choice`, on `today`, in `currency`.
- * Without a choice, it's for the period it starts on: this month, or else
- * last month, the first with any transactions, or else all time. Without a
- * currency, or when it has no overview (any more), it's in the most used.
- * Null when there are no transactions at all.
+ * Without a currency, or when it has no overview (any more), it's in the
+ * most used. Null when there are no transactions at all.
  *
  * A transaction with no amount stored in its overview's currency counts
  * through the one the exchange rates give it (see `fallbacksFor`), by the
@@ -129,22 +137,21 @@ async function startingChoice(database: Database, today: NaiveDate): Promise<Per
  */
 export async function loadOverview(
   database: Database,
-  choice: PeriodChoice | null,
+  choice: PeriodChoice,
   currency: string | null,
   today: NaiveDate,
   ratesOf: (chunks: ChunkRef[]) => Rates,
 ): Promise<Overview | null> {
-  const [[meta], currencies, chosen] = await Promise.all([
+  const [[meta], currencies] = await Promise.all([
     database.query(GET_OVERVIEW_META).then(rowsOf<OverviewMeta>),
     database
       .query(LIST_CURRENCIES)
       .then((rows) => rowsOf<CurrencyUse>(rows).map(({ currency }) => currency)),
-    choice ?? startingChoice(database, today),
   ]);
   const display = overviewCurrency(currency, currencies);
   if (!meta || display === undefined) return null;
 
-  const period = resolvePeriod(chosen, today, { first: meta.first_date, last: meta.last_date });
+  const period = resolvePeriod(choice, today, { first: meta.first_date, last: meta.last_date });
   const months = monthsEnding(period.to, CHART_MONTHS);
   const charted = { from: `${months[0]}-01`, to: endOfMonth(`${months.at(-1)}-01`) };
 
@@ -184,7 +191,6 @@ export async function loadOverview(
 
   const periodMonths = { from: startOfMonth(period.from), to: period.to };
   return {
-    choice: chosen,
     period,
     currency: display,
     currencies,
@@ -213,25 +219,14 @@ export async function loadOverview(
  */
 export function overviewQuery(
   database: Database,
-  choice: PeriodChoice | null,
+  choice: PeriodChoice,
   currency: string | null,
   today: NaiveDate,
   ratesLoaded: string,
 ) {
   return queryOptions({
     queryKey: [...databaseKey(database), "overview", choice, currency, today, ratesLoaded],
-    queryFn: async ({ client }) => {
-      const overview = await loadOverview(database, choice, currency, today, (chunks) =>
-        loadedRates(client, chunks),
-      );
-      // The period it started on's overview too, there for the page as it
-      // keeps that period (see OverviewPage).
-      if (choice === null && overview !== null)
-        client.setQueryData(
-          overviewQuery(database, overview.choice, currency, today, ratesLoaded).queryKey,
-          overview,
-        );
-      return overview;
-    },
+    queryFn: ({ client }) =>
+      loadOverview(database, choice, currency, today, (chunks) => loadedRates(client, chunks)),
   });
 }

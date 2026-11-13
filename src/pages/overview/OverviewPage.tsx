@@ -10,6 +10,8 @@ import CategoriesCard from "./CategoriesCard.tsx";
 import IncomeSpendingCard from "./IncomeSpendingCard.tsx";
 import { overviewCurrency, overviewQuery } from "./loadOverview.ts";
 import { formatDay, localDate, today, type PeriodChoice } from "../../lib/period.ts";
+import { useSharedView } from "../shell/sharedView.ts";
+import { flowView, type Flow } from "../transactions/view.ts";
 import PeriodPicker from "./PeriodPicker.tsx";
 import RecentCard from "./RecentCard.tsx";
 import SpentCard from "./SpentCard.tsx";
@@ -19,10 +21,40 @@ const headingClass = "font-display text-[1.625rem] font-bold tracking-tight";
 /** As tall as a custom range's underlined dates, so switching doesn't move the page. */
 const headingUnderlineClass = "border-b-3 border-transparent";
 
+const loading = (
+  <p role="status" className="m-auto text-sm text-ink-muted">
+    Loading overview…
+  </p>
+);
+
+/**
+ * The overview of the period the database's pages share (see SharedView):
+ * picking another here filters the transactions' dates to it too. Its
+ * money in and out link to the transactions behind them (see `flowView`).
+ */
 function OverviewPage() {
+  const { period, setPeriod, setTransactionsView } = useSharedView();
+  if (period === null) return loading;
+  return (
+    <Overview
+      choice={period}
+      onChoiceChange={setPeriod}
+      onShowFlow={(flow, currency) => setTransactionsView(flowView(flow, period, currency))}
+    />
+  );
+}
+
+function Overview({
+  choice,
+  onChoiceChange: setChoice,
+  onShowFlow,
+}: {
+  choice: PeriodChoice;
+  onChoiceChange: (choice: PeriodChoice) => void;
+  /** Shows `flow`'s transactions in `currency`. */
+  onShowFlow: (flow: Exclude<Flow, "all">, currency: string) => void;
+}) {
   const { database } = useOpenDatabase();
-  // Null: the period it starts on, until the first overview has found it.
-  const [choice, setChoice] = useState<PeriodChoice | null>(null);
   // Null: the most used.
   const [currency, setCurrency] = useState<string | null>(null);
   // Which exchange rates the overview shown was read with: none, to start with.
@@ -54,18 +86,9 @@ function OverviewPage() {
       </p>
     );
 
-  if (isPending)
-    return (
-      <p role="status" className="m-auto text-sm text-ink-muted">
-        Loading overview…
-      </p>
-    );
+  if (isPending) return loading;
 
   if (overview === null) return <p className="m-auto text-ink-muted">No transactions yet.</p>;
-  // The period the first overview started on stays, whatever comes in after.
-  // (Its overview is there under it already: see overviewQuery.)
-  if (choice === null) setChoice(overview.choice);
-  const chosen = choice ?? overview.choice;
   // Shown as picked straight away, while its overview loads.
   const pickedCurrency = overviewCurrency(currency, overview.currencies) ?? overview.currency;
 
@@ -81,20 +104,20 @@ function OverviewPage() {
           {/* A custom range's dates are edited where they're shown. */}
           <h1
             className={
-              chosen.kind === "custom" ? "sr-only" : `${headingClass} ${headingUnderlineClass}`
+              choice.kind === "custom" ? "sr-only" : `${headingClass} ${headingUnderlineClass}`
             }
           >
             {overview.period.span}
           </h1>
-          {chosen.kind === "custom" && (
+          {choice.kind === "custom" && (
             <CustomRangeInputs
-              range={chosen}
+              range={choice}
               onChange={(range) => setChoice({ kind: "custom", ...range })}
               className={headingClass}
             />
           )}
         </div>
-        <PeriodPicker choice={chosen} current={overview.period} onChange={setChoice} />
+        <PeriodPicker choice={choice} current={overview.period} onChange={setChoice} />
       </div>
 
       {/* Two columns that stack independently, so a short card pulls the
@@ -112,7 +135,12 @@ function OverviewPage() {
           <RecentCard overview={overview} className="order-6 lg:order-none" />
         </div>
         <div className="contents lg:flex lg:flex-col lg:gap-4">
-          <CashFlowCard overview={overview} className="order-2 lg:order-none" />
+          <CashFlowCard
+            overview={overview}
+            // In the currency its figures are in.
+            onShowFlow={(flow) => onShowFlow(flow, overview.currency)}
+            className="order-2 lg:order-none"
+          />
           <IncomeSpendingCard overview={overview} className="order-3 lg:order-none" />
           <AccountsCard overview={overview} className="order-5 lg:order-none" />
           <TransactionsOverviewCard overview={overview} className="order-7 lg:order-none" />

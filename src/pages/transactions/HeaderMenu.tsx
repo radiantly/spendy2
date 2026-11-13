@@ -24,7 +24,8 @@ export type HeaderMenuHandle = {
 };
 
 /** A menu's choices, which its keys move through: its options, then its actions. */
-const CHOICES = "input[type=radio], input[type=checkbox], button";
+// Not disabled ones: they can't be focused.
+const CHOICES = "input[type=radio]:enabled, input[type=checkbox]:enabled, button:enabled";
 
 /** The id of the menu its items are in, for the actions to close it. */
 const MenuIdContext = createContext<string | undefined>(undefined);
@@ -257,7 +258,9 @@ function indent(level: number) {
   return { paddingInlineStart: `${0.75 + level * 1.625}rem` };
 }
 
-const itemClass = "flex items-center gap-2.5 py-1.5 pr-3 hover:bg-field";
+// Greyed, and not tinted on hover, while its input is disabled.
+const itemClass =
+  "flex items-center gap-2.5 py-1.5 pr-3 hover:bg-field has-disabled:opacity-60 has-disabled:hover:bg-transparent";
 
 type ItemProps = {
   label: string;
@@ -341,7 +344,8 @@ export function RadioItem({
 
 /**
  * One of a menu group's choices, where any can be picked. `indeterminate`
- * shows it's partly checked, for one that checks several others.
+ * shows it's partly checked, for one that checks several others. A
+ * `disabled` one is greyed, and the menu's keys pass it by.
  */
 export function CheckboxItem({
   label,
@@ -350,13 +354,19 @@ export function CheckboxItem({
   checked,
   level = 0,
   indeterminate,
+  disabled = false,
   onToggle,
-}: ItemProps & { indeterminate?: boolean; onToggle: (checked: boolean) => void }) {
+}: ItemProps & {
+  indeterminate?: boolean;
+  disabled?: boolean;
+  onToggle: (checked: boolean) => void;
+}) {
   return (
     <label className={itemClass} style={indent(level)}>
       <CheckboxBox
         checked={checked}
         indeterminate={indeterminate}
+        disabled={disabled}
         onChange={(event) => onToggle(event.target.checked)}
       />
       <ItemText label={label} hint={hint} hintRoom={hintRoom} />

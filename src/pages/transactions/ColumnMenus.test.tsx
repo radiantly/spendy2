@@ -6,7 +6,7 @@ import type { CategoryParent } from "../../db/queries/overview.ts";
 import type { ListedTransaction } from "../../db/queries/transactions.ts";
 import { ColumnMenu, TableMenu } from "./ColumnMenus.tsx";
 import TransactionsTable, { type TransactionChange } from "./TransactionsTable.tsx";
-import { DEFAULT_VIEW, filterValues, type TransactionsView } from "./view.ts";
+import { DEFAULT_VIEW, filterValues, flowView, type TransactionsView } from "./view.ts";
 
 // A fixed today; faking Date itself stops expect.element's retries.
 vi.mock("../../lib/period.ts", async (importOriginal) => ({
@@ -44,7 +44,7 @@ function transaction(overrides: Partial<ListedTransaction> = {}): ListedTransact
   };
 }
 
-/** The view the menus last set. */
+/** The view the menus last set, and the one the table starts from. */
 let view: TransactionsView;
 let onCommit: (changes: TransactionChange[]) => void;
 let onExportDatabase: () => void;
@@ -67,8 +67,11 @@ function Table({
   rows: ListedTransaction[];
   categories?: CategoryParent[];
 }) {
-  const [current, setCurrent] = useState(DEFAULT_VIEW);
-  const names = { accounts: ACCOUNTS, categories: categories.map(({ name }) => name) };
+  const [current, setCurrent] = useState(view);
+  const names = {
+    accounts: ACCOUNTS.map((name) => ({ name, display_currency: null })),
+    categories: categories.map(({ name }) => name),
+  };
   const onViewChange = (next: TransactionsView) => {
     view = next;
     setCurrent(next);
@@ -501,8 +504,11 @@ describe("picking the choice that's already picked", () => {
   it("sets it again with Space", async () => {
     await renderTable();
     await open("Account");
-    await userEvent.click(radio("A to Z"));
+    // Picked from the keyboard too: WebKit doesn't focus a radio a click picks.
+    await userEvent.keyboard("{ArrowDown} ");
+    await expect.element(radio("A to Z")).toHaveFocus();
     const first = view.sort;
+    expect(first).toEqual({ column: "account", direction: "ascending" });
 
     await userEvent.keyboard(" ");
 
@@ -536,17 +542,6 @@ describe("picking the choice that's already picked", () => {
     // Neither the click nor the change after it set it a second time.
     expect(view).toBe(after);
     expect(changes).toHaveLength(1);
-  });
-
-  it("keeps a filter as it is", async () => {
-    await renderTable();
-    await open("Amount");
-    await userEvent.click(radio("Money out"));
-
-    await userEvent.click(radio("Money out"));
-
-    expect(view.flow).toBe("out");
-    await expect.element(radio("Money out")).toBeChecked();
   });
 });
 
@@ -708,24 +703,192 @@ describe("the category menu", () => {
 });
 
 describe("the amount menu", () => {
-  it("shows only money in, or out", async () => {
+  it("shows money in and out, or only one of them", async () => {
     await renderTable();
     await open("Amount");
-    await expect.element(radio("Show all")).toBeChecked();
+    await expect.element(checkbox("Money in")).toBeChecked();
+    await expect.element(checkbox("Money out")).toBeChecked();
 
-    await userEvent.click(radio("Money out"));
+    await userEvent.click(checkbox("Money in"));
 
     expect(view.flow).toBe("out");
+    await expect.element(checkbox("Money in")).not.toBeChecked();
+    await expect.element(checkbox("Money out")).toBeChecked();
+    await expect.element(header("Amount")).toHaveAccessibleName(/filtered/i);
+
+    await userEvent.click(checkbox("Money in"));
+
+    expect(view.flow).toBe("all");
+    await expect.element(checkbox("Money in")).toBeChecked();
+  });
+
+  it("checks the other when the only one checked is unchecked", async () => {
+    await renderTable();
+    await open("Amount");
+    await userEvent.click(checkbox("Money in"));
+
+    await userEvent.click(checkbox("Money out"));
+
+    expect(view.flow).toBe("in");
+    await expect.element(checkbox("Money in")).toBeChecked();
+    await expect.element(checkbox("Money out")).not.toBeChecked();
+  });
+
+  it("checks the other from the keyboard too", async () => {
+    await renderTable();
+    await open("Amount");
+    // Past the two sort items, as the menu's keys move through all its items.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown} ");
+    await expect.element(checkbox("Money in")).toHaveFocus();
+    expect(view.flow).toBe("out");
+
+    await userEvent.keyboard("{ArrowDown}{ }");
+
+    expect(view.flow).toBe("in");
+    await expect.element(checkbox("Money in")).toBeChecked();
+    await expect.element(checkbox("Money out")).not.toBeChecked();
+  });
+
+  it("calls the group of them Cash flow, with no Show all", async () => {
+    await renderTable();
+
+    await open("Amount");
+
+    await expect.element(menu("Amount").getByText("Cash flow", { exact: true })).toBeVisible();
+    expect(menu("Amount").getByText("Filter", { exact: true }).query()).toBeNull();
+    expect(menu("Amount").getByText("Show all").query()).toBeNull();
   });
 
   it("lists the currencies the transactions are in", async () => {
     await renderTable([transaction({ currency: "USD" }), transaction({ currency: "EUR" })]);
     await open("Amount");
 
-    expect(checkboxes()).toEqual(["All currencies", "EUR", "USD"]);
+    // After the cash flow's, and before what they hide by.
+    expect(checkboxes()).toEqual([
+      "Money in",
+      "Money out",
+      "All currencies",
+      "EUR",
+      "USD",
+      "Filter by account currency instead",
+    ]);
     await userEvent.click(checkbox("EUR"));
 
-    expect(view.hiddenCurrencies).toEqual(new Set(["EUR"]));
+    expect(view.currencies).toEqual({ kind: "hidden", codes: new Set(["EUR"]) });
+  });
+
+  describe("showing only one currency, as from the overview's money in and out", () => {
+    async function opened() {
+      view = flowView("out", { kind: "all" }, "USD");
+      await renderTable([
+        transaction({ currency: "USD" }),
+        transaction({ currency: "EUR" }),
+        transaction({ currency: "GBP" }),
+      ]);
+      await open("Amount");
+    }
+
+    it("checks only that one", async () => {
+      await opened();
+
+      await expect.element(checkbox("USD")).toBeChecked();
+      await expect.element(checkbox("EUR")).not.toBeChecked();
+      await expect.element(checkbox("GBP")).not.toBeChecked();
+      await expect.element(checkbox("All currencies")).toBePartiallyChecked();
+      await expect.element(checkbox("Filter by account currency instead")).toBeChecked();
+      await expect.element(header("Amount")).toHaveAccessibleName(/filtered/i);
+    });
+
+    it("keeps those unchecked hidden once one's checked", async () => {
+      await opened();
+
+      await userEvent.click(checkbox("GBP"));
+
+      expect(view.currencies).toEqual({ kind: "hidden", codes: new Set(["EUR"]) });
+      expect(view.currencyByAccount).toBe(true);
+      await expect.element(checkbox("GBP")).toBeChecked();
+    });
+
+    it("keeps them hidden once that one's unchecked too", async () => {
+      await opened();
+
+      await userEvent.click(checkbox("USD"));
+
+      expect(view.currencies).toEqual({
+        kind: "hidden",
+        codes: new Set(["EUR", "GBP", "USD"]),
+      });
+    });
+  });
+
+  describe("by account currency", () => {
+    const byAccount = () => checkbox("Filter by account currency instead");
+
+    async function opened() {
+      await renderTable([transaction({ currency: "USD" }), transaction({ currency: "EUR" })]);
+      await open("Amount");
+    }
+
+    it("can't be checked while every currency shows", async () => {
+      await opened();
+
+      await expect.element(byAccount()).toBeDisabled();
+      await expect.element(byAccount()).not.toBeChecked();
+    });
+
+    it("hides by the accounts' currencies once one's hidden", async () => {
+      await opened();
+      await userEvent.click(checkbox("EUR"));
+      await expect.element(byAccount()).toBeEnabled();
+
+      await userEvent.click(byAccount());
+
+      expect(view.currencyByAccount).toBe(true);
+      expect(view.currencies).toEqual({ kind: "hidden", codes: new Set(["EUR"]) });
+      await expect.element(byAccount()).toBeChecked();
+    });
+
+    it("goes back to the transactions' own once every currency shows again", async () => {
+      await opened();
+      await userEvent.click(checkbox("EUR"));
+      await userEvent.click(byAccount());
+
+      await userEvent.click(checkbox("EUR"));
+
+      expect(view.currencyByAccount).toBe(false);
+      await expect.element(byAccount()).toBeDisabled();
+      await expect.element(byAccount()).not.toBeChecked();
+    });
+
+    it("goes back to them when all currencies are checked at once too", async () => {
+      await opened();
+      await userEvent.click(checkbox("EUR"));
+      await userEvent.click(byAccount());
+
+      await userEvent.click(checkbox("All currencies"));
+
+      expect(view.currencies).toEqual({ kind: "hidden", codes: new Set() });
+      expect(view.currencyByAccount).toBe(false);
+    });
+
+    it("is passed by from the keyboard while it can't be checked", async () => {
+      await opened();
+
+      await userEvent.keyboard("{End}");
+
+      await expect.element(checkbox("USD")).toHaveFocus();
+    });
+
+    it("is reached from the keyboard once it can be", async () => {
+      await opened();
+      await userEvent.click(checkbox("EUR"));
+      await menu("Amount").element().focus();
+
+      await userEvent.keyboard("{End} ");
+
+      await expect.element(byAccount()).toHaveFocus();
+      expect(view.currencyByAccount).toBe(true);
+    });
   });
 
   it("sorts the smallest first, or the largest", async () => {
@@ -754,21 +917,22 @@ describe("the amount menu", () => {
 
     const names = page
       .getByRole("radio")
+      .or(page.getByRole("checkbox"))
       .elements()
       .map((item) => item.closest("label")!.textContent);
-    expect(names).toEqual(["Smallest first", "Largest first", "Show all", "Money in", "Money out"]);
+    expect(names.slice(0, 4)).toEqual(["Smallest first", "Largest first", "Money in", "Money out"]);
   });
 
   it("keeps its filters when it sorts, and its sort when it filters", async () => {
     await renderTable();
     await open("Amount");
 
-    await userEvent.click(radio("Money out"));
+    await userEvent.click(checkbox("Money in"));
     await userEvent.click(radio("Largest first"));
 
     expect(view.flow).toBe("out");
     expect(view.sort).toEqual({ column: "amount", direction: "descending" });
-    await expect.element(radio("Money out")).toBeChecked();
+    await expect.element(checkbox("Money in")).not.toBeChecked();
     await expect.element(radio("Largest first")).toBeChecked();
   });
 });

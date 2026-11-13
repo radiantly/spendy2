@@ -6,11 +6,14 @@ import { chunkOf } from "../../test/rates.ts";
 import {
   DEFAULT_VIEW,
   filterValues,
+  flowView,
+  hiddenAmong,
   shownRows,
   sortOrder,
   viewHidden,
   withArrived,
   withHidden,
+  type CurrencyFilter,
   type SortColumn,
   type SortDirection,
   type TransactionsView,
@@ -43,8 +46,13 @@ function row(overrides: Partial<ListedTransaction> = {}): ListedTransaction {
   };
 }
 
+/** Card shows its amounts in euros, Checking in dollars, and Savings in their own currencies. */
 const NAMES = {
-  accounts: ["Card", "Checking", "Savings"],
+  accounts: [
+    { name: "Card", display_currency: "EUR" },
+    { name: "Checking", display_currency: "USD" },
+    { name: "Savings", display_currency: null },
+  ],
   categories: ["Food", "Groceries", "Rent"],
 };
 const TODAY = "2026-10-18";
@@ -81,6 +89,17 @@ function numbers(rows: ListedTransaction[], changes: Partial<TransactionsView> =
 }
 
 const ids = (rows: ListedTransaction[]) => rows.map(({ id }) => id);
+
+/** A currency filter hiding `codes`, as the menu keeps it. */
+const hidingCurrencies = (...codes: string[]): CurrencyFilter => ({
+  kind: "hidden",
+  codes: new Set(codes),
+});
+/** A currency filter showing only `codes`, as the overview's money in and out keep it. */
+const showingCurrencies = (...codes: string[]): CurrencyFilter => ({
+  kind: "shown",
+  codes: new Set(codes),
+});
 
 /** The first day of key 5, 2026-01-27, whose chunks the rows' days (October 2026) are in. */
 const KEY_5_DATE = "2026-01-27";
@@ -621,7 +640,63 @@ describe("the rows a view shows", () => {
       const usd = row({ currency: "USD" });
       const eur = row({ currency: "EUR" });
 
-      expect(shown([usd, eur], { hiddenCurrencies: new Set(["USD"]) })).toEqual([eur.id]);
+      expect(shown([usd, eur], { currencies: hidingCurrencies("USD") })).toEqual([eur.id]);
+    });
+
+    describe("by account currency", () => {
+      // Checking shows dollars, Card euros, and Savings its transactions' own.
+      const dollarsInChecking = row({ account_name: "Checking", currency: "USD" });
+      const poundsInChecking = row({ account_name: "Checking", currency: "GBP" });
+      const dollarsOnCard = row({ account_name: "Card", currency: "USD" });
+      const dollarsInSavings = row({ account_name: "Savings", currency: "USD" });
+      const eurosInSavings = row({ account_name: "Savings", currency: "EUR" });
+      const rows = [
+        dollarsInChecking,
+        poundsInChecking,
+        dollarsOnCard,
+        dollarsInSavings,
+        eurosInSavings,
+      ];
+
+      it("hides by the account's currency, or the transaction's where it has none", () => {
+        const onlyDollars = { currencies: hidingCurrencies("EUR", "GBP"), currencyByAccount: true };
+
+        expect(shown(rows, onlyDollars).toSorted()).toEqual(
+          ids([dollarsInChecking, poundsInChecking, dollarsInSavings]).toSorted(),
+        );
+      });
+
+      it("hides by the transactions' own without it", () => {
+        const onlyDollars = { currencies: hidingCurrencies("EUR", "GBP") };
+
+        expect(shown(rows, onlyDollars).toSorted()).toEqual(
+          ids([dollarsInChecking, dollarsOnCard, dollarsInSavings]).toSorted(),
+        );
+      });
+
+      it("shows only the currencies kept shown, by account", () => {
+        const onlyDollars = { currencies: showingCurrencies("USD"), currencyByAccount: true };
+
+        expect(shown(rows, onlyDollars).toSorted()).toEqual(
+          ids([dollarsInChecking, poundsInChecking, dollarsInSavings]).toSorted(),
+        );
+      });
+
+      it("hides a currency none were in when kept shown", () => {
+        const yen = row({ id: "yen", account_name: "Savings", currency: "JPY" });
+
+        expect(
+          shown([...rows, yen], { currencies: showingCurrencies("USD"), currencyByAccount: true }),
+        ).not.toContain(yen.id);
+      });
+
+      it("finds an account spelled in another case", () => {
+        const onCard = row({ account_name: "CARD", currency: "USD" });
+
+        expect(
+          shown([onCard], { currencies: hidingCurrencies("USD"), currencyByAccount: true }),
+        ).toEqual([onCard.id]);
+      });
     });
 
     it("hides the duplicates, but not what they're duplicates of, until they're shown", () => {
@@ -832,5 +907,47 @@ describe("filterValues", () => {
     );
 
     expect(values.currencies).toEqual(["EUR", "USD"]);
+  });
+
+  it("gives the accounts' currencies too, with no transaction in them", () => {
+    const names = {
+      ...NAMES,
+      accounts: [...NAMES.accounts, { name: "Wallet", display_currency: "SGD" }],
+    };
+
+    const values = filterValues([row({ currency: "GBP" })], names);
+
+    expect(values.currencies).toEqual(["EUR", "GBP", "SGD", "USD"]);
+  });
+});
+
+describe("flowView", () => {
+  it("shows the flow largest first, only in the currency, by account", () => {
+    const view = flowView("in", { kind: "last-month" }, "USD");
+
+    expect(view).toEqual({
+      ...DEFAULT_VIEW,
+      dates: { kind: "last-month" },
+      flow: "in",
+      sort: { column: "amount", direction: "descending" },
+      currencies: { kind: "shown", codes: new Set(["USD"]) },
+      currencyByAccount: true,
+    });
+  });
+});
+
+describe("the currencies a filter hides", () => {
+  it("are those it keeps, kept hidden", () => {
+    expect(hiddenAmong(hidingCurrencies("EUR"), ["EUR", "GBP", "USD"])).toEqual(new Set(["EUR"]));
+  });
+
+  it("are the others, kept shown", () => {
+    expect(hiddenAmong(showingCurrencies("USD"), ["EUR", "GBP", "USD"])).toEqual(
+      new Set(["EUR", "GBP"]),
+    );
+  });
+
+  it("are only those listed", () => {
+    expect(hiddenAmong(hidingCurrencies("EUR", "SGD"), ["EUR", "USD"])).toEqual(new Set(["EUR"]));
   });
 });

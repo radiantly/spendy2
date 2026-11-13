@@ -121,7 +121,7 @@ describe("LIST_TRANSACTIONS", () => {
     const sorted = sortOrder(
       reversed,
       DEFAULT_VIEW.sort,
-      { accounts: ["Travel"], categories: ["Groceries"] },
+      { accounts: [{ name: "Travel", display_currency: null }], categories: ["Groceries"] },
       new Map(),
     ).map((position) => reversed[position]!.id);
 

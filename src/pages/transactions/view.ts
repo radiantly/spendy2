@@ -3,7 +3,11 @@
  * column headers' menus set it, and the rows that makes.
  */
 
-import { compareNewestFirst, type ListedTransaction } from "../../db/queries/transactions.ts";
+import {
+  compareNewestFirst,
+  type AccountCurrency,
+  type ListedTransaction,
+} from "../../db/queries/transactions.ts";
 import { dayOf } from "../../../workers/currency/chunks.ts";
 import { resolvePeriod, type NaiveDate, type PeriodChoice } from "../../lib/period.ts";
 import { fallbackAmount } from "../../lib/rates/fallback.ts";
@@ -29,9 +33,29 @@ export function sortedBy(sort: Sort, column: MenuColumn) {
 export type Flow = "all" | "in" | "out";
 
 /**
+ * Which currencies are shown: all but those `hidden`, or only those `shown`.
+ * The menu always keeps those hidden (see TransactionsView). Only the
+ * overview's money in and out keeps those shown (see `flowView`), so the
+ * transactions stay as it counts them, a currency that comes along later
+ * too, until the menu changes it.
+ */
+export type CurrencyFilter = { kind: "hidden" | "shown"; codes: ReadonlySet<string> };
+
+/** Whether `filter` shows `currency`. */
+export function currencyShown(filter: CurrencyFilter, currency: string) {
+  return filter.codes.has(currency) === (filter.kind === "shown");
+}
+
+/** The currencies of `listed` that `filter` hides. */
+export function hiddenAmong(filter: CurrencyFilter, listed: readonly string[]): Set<string> {
+  return new Set(listed.filter((currency) => !currencyShown(filter, currency)));
+}
+
+/**
  * Filters by a list of values keep the values unchecked, rather than those
  * checked, so a value that's new (an account added later, say) shows until
- * it's unchecked too.
+ * it's unchecked too. The currencies' can be kept the other way (see
+ * CurrencyFilter).
  */
 export type TransactionsView = {
   sort: Sort;
@@ -46,7 +70,13 @@ export type TransactionsView = {
    */
   hiddenCategories: ReadonlySet<string | null>;
   flow: Flow;
-  hiddenCurrencies: ReadonlySet<string>;
+  currencies: CurrencyFilter;
+  /**
+   * Whether `currencies` filters by each transaction's account's currency,
+   * or its own where its account has none, as the overview counts them in,
+   * rather than by its own. Only while some currency is hidden.
+   */
+  currencyByAccount: boolean;
   /** Whether those marked as a duplicate of another (see marks.ts) are shown. */
   showDuplicates: boolean;
   /** Whether those marked as a transfer to another account (see marks.ts) are shown. */
@@ -59,14 +89,40 @@ export const DEFAULT_VIEW: TransactionsView = {
   hiddenAccounts: new Set(),
   hiddenCategories: new Set(),
   flow: "all",
-  hiddenCurrencies: new Set(),
+  currencies: { kind: "hidden", codes: new Set() },
+  currencyByAccount: false,
   showDuplicates: false,
   showTransfers: false,
 };
 
-/** The names the view's filters are by. */
+/**
+ * The transactions behind the overview's money in or out over `dates`
+ * (`flow`), in `currency`: only those, the largest first, with every other
+ * filter as it is by default. Like the overview, that leaves out duplicates
+ * and transfers, and counts each in its account's currency, or its own (see
+ * `currencyByAccount`).
+ */
+export function flowView(
+  flow: Exclude<Flow, "all">,
+  dates: PeriodChoice,
+  currency: string,
+): TransactionsView {
+  return {
+    ...DEFAULT_VIEW,
+    dates,
+    flow,
+    currencies: { kind: "shown", codes: new Set([currency]) },
+    currencyByAccount: true,
+    sort: { column: "amount", direction: "descending" },
+  };
+}
+
+/**
+ * The names the view's filters are by: the accounts' with their currencies
+ * (see `currencyByAccount`), and the categories'.
+ */
 export type ViewNames = {
-  accounts: readonly string[];
+  accounts: readonly AccountCurrency[];
   categories: readonly string[];
 };
 
@@ -76,12 +132,18 @@ export type ViewNames = {
  * it isn't listed, which the schema doesn't allow.
  */
 function listedNames(names: ViewNames) {
-  const account = nameFinder(names.accounts);
+  const account = nameFinder(names.accounts.map(({ name }) => name));
   const category = nameFinder(names.categories);
+  const currencies = new Map(
+    names.accounts.map((listed) => [listed.name, listed.display_currency]),
+  );
+  const accountOf = (row: ListedTransaction) => account(row.account_name) ?? row.account_name;
   return {
-    account: (row: ListedTransaction) => account(row.account_name) ?? row.account_name,
+    account: accountOf,
     category: (row: ListedTransaction) =>
       row.category === null ? null : (category(row.category) ?? row.category),
+    /** Its account's currency, or its own where the account has none. */
+    accountCurrency: (row: ListedTransaction) => currencies.get(accountOf(row)) ?? row.currency,
   };
 }
 
@@ -111,8 +173,13 @@ function hiderFor(view: TransactionsView, names: ViewNames, today: NaiveDate) {
     checks.push((row) => !view.hiddenCategories.has(listed.category(row)));
   if (view.flow === "in") checks.push((row) => row.amount > 0);
   if (view.flow === "out") checks.push((row) => row.amount < 0);
-  if (view.hiddenCurrencies.size > 0)
-    checks.push((row) => !view.hiddenCurrencies.has(row.currency));
+  const { currencies } = view;
+  if (currencies.kind === "shown" || currencies.codes.size > 0) {
+    const currencyOf = view.currencyByAccount
+      ? listed.accountCurrency
+      : (row: ListedTransaction) => row.currency;
+    checks.push((row) => currencyShown(currencies, currencyOf(row)));
+  }
   return (row: ListedTransaction): keyof Hidden | null => {
     if (!view.showDuplicates && row.duplicate_of !== null) return "uncounted";
     if (!view.showTransfers && row.transfer_account !== null) return "uncounted";
@@ -376,7 +443,10 @@ export function withArrived(
 export type FilterValues = {
   /** Each category some transaction is set to, as listed; null if one has none. */
   categories: ReadonlySet<string | null>;
-  /** Alphabetical. */
+  /**
+   * Alphabetical: each some transaction is in, or some account (see
+   * `currencyByAccount`), so the filter lists the same either way.
+   */
   currencies: readonly string[];
 };
 
@@ -388,5 +458,7 @@ export function filterValues(rows: Rows, names: ViewNames): FilterValues {
     categories.add(listed.category(row));
     currencies.add(row.currency);
   }
+  for (const { display_currency } of names.accounts)
+    if (display_currency !== null) currencies.add(display_currency);
   return { categories, currencies: [...currencies].sort() };
 }

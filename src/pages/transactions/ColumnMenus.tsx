@@ -28,6 +28,7 @@ import HeaderMenu, {
   type HeaderProps,
 } from "./HeaderMenu.tsx";
 import {
+  hiddenAmong,
   sortedBy,
   type FilterValues,
   type Flow,
@@ -460,11 +461,14 @@ function CategoryItems({
   );
 }
 
-const FLOWS: readonly { id: Flow; label: string }[] = [
-  { id: "all", label: "Show all" },
-  { id: "in", label: "Money in" },
-  { id: "out", label: "Money out" },
-];
+/**
+ * The ways money goes, each with the other: one is shown unless the view
+ * shows only the other. Both shown is every amount ("all").
+ */
+const FLOWS = [
+  { id: "in", other: "out", label: "Money in" },
+  { id: "out", other: "in", label: "Money out" },
+] as const satisfies readonly { id: Flow; other: Flow; label: string }[];
 
 function AmountMenu({
   header,
@@ -473,20 +477,27 @@ function AmountMenu({
   currencies,
 }: MenuProps & { currencies: readonly string[] }) {
   const sortName = useId();
-  const flowName = useId();
   const sorted = sortedBy(view.sort, "amount");
   const sortBy = (direction: SortDirection) =>
     onViewChange({ ...view, sort: { column: "amount", direction } });
-  const hidden = view.hiddenCurrencies;
+  // Those listed it hides, however it keeps them (see CurrencyFilter).
+  const hidden = hiddenAmong(view.currencies, currencies);
+  const hidesCurrencies = hidden.size > 0;
+  // Kept as those hidden, however they were. Once every currency shows
+  // again, it's by the transactions' own again.
   const hide = (hiddenCurrencies: ReadonlySet<string>) =>
-    onViewChange({ ...view, hiddenCurrencies });
+    onViewChange({
+      ...view,
+      currencies: { kind: "hidden", codes: hiddenCurrencies },
+      currencyByAccount: view.currencyByAccount && hidesAny(currencies, hiddenCurrencies),
+    });
 
   return (
     <HeaderMenu
       {...header}
       column="amount"
       sorted={sorted}
-      filtered={view.flow !== "all" || hidesAny(currencies, hidden)}
+      filtered={view.flow !== "all" || hidesCurrencies}
     >
       {/* By how large they are, whichever way the money went: the amounts show no minus. */}
       <MenuGroup title="Sort">
@@ -503,14 +514,16 @@ function AmountMenu({
           onPick={() => sortBy("descending")}
         />
       </MenuGroup>
-      <MenuGroup title="Filter">
-        {FLOWS.map(({ id, label }) => (
-          <RadioItem
+      {/* One is always shown: unchecking the only one checked checks the other. */}
+      <MenuGroup title="Cash flow">
+        {FLOWS.map(({ id, other, label }) => (
+          <CheckboxItem
             key={id}
-            name={flowName}
             label={label}
-            checked={view.flow === id}
-            onPick={() => onViewChange({ ...view, flow: id })}
+            checked={view.flow !== other}
+            // Checked, both are shown. Unchecked, only the other is, whether
+            // it was or not.
+            onToggle={(checked) => onViewChange({ ...view, flow: checked ? "all" : other })}
           />
         ))}
       </MenuGroup>
@@ -526,6 +539,13 @@ function AmountMenu({
             />
           ))}
         </CheckAll>
+        {/* What the currencies hide by: only while one's hidden. */}
+        <CheckboxItem
+          label="Filter by account currency instead"
+          checked={view.currencyByAccount && hidesCurrencies}
+          disabled={!hidesCurrencies}
+          onToggle={(checked) => onViewChange({ ...view, currencyByAccount: checked })}
+        />
       </MenuGroup>
     </HeaderMenu>
   );

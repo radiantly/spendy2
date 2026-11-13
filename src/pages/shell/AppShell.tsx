@@ -6,6 +6,7 @@ import { useDatabase } from "../../db/useDatabase.ts";
 import Header from "./Header.tsx";
 import { useHistoryKeys } from "./historyKeys.ts";
 import SaveControls from "./SaveControls.tsx";
+import SharedViewProvider from "./SharedViewProvider.tsx";
 import { describeOpenError } from "./openError.ts";
 import { showUpdated, showUpdateFailed } from "./updateToasts.ts";
 
@@ -124,11 +125,16 @@ function DatabasePages({ pages }: { pages: readonly ShellPage[] }) {
   // so its data loads in the background once the shown one's has started
   // (see the pages' usePrefetchQuery). Its effects are cleaned up, and run again when
   // it's shown.
-  return pages.map(({ path, element }) => (
-    <Activity key={path} mode={matchPath(path, pathname) ? "visible" : "hidden"}>
-      {element}
-    </Activity>
-  ));
+  // They share what they show (see SharedView).
+  return (
+    <SharedViewProvider>
+      {pages.map(({ path, element }) => (
+        <Activity key={path} mode={matchPath(path, pathname) ? "visible" : "hidden"}>
+          {element}
+        </Activity>
+      ))}
+    </SharedViewProvider>
+  );
 }
 
 /** The pages anyone can open: each is rendered from its first visit, then kept like the others. */

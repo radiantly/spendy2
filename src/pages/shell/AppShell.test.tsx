@@ -12,12 +12,13 @@ import { Database } from "../../db/database.ts";
 import { GET_OVERVIEW_META } from "../../db/queries/overview.ts";
 import { LIST_CATEGORIES, LIST_TRANSACTIONS } from "../../db/queries/transactions.ts";
 import { ClosedError } from "../../db/rpc.ts";
-import { today } from "../../lib/period.ts";
+import { addMonths, today } from "../../lib/period.ts";
 import { loadSession, saveRowNumberDigits } from "../../lib/session.ts";
 import { itFailsInFirefox } from "../../test/browsers.ts";
 import { nextDownload } from "../../test/download.ts";
 import { SOURCE_HASH_SQL, TOKEN, transactionId } from "../../test/fixtures.ts";
 import { holdNext } from "../../test/holdNext.ts";
+import { preferReducedMotion } from "../../test/media.ts";
 import { previousHashOf } from "../../test/parts.ts";
 import { chunkOf, serveRates } from "../../test/rates.ts";
 import { rect, renderApp } from "../../test/renderAuthPage.tsx";
@@ -1621,6 +1622,268 @@ describe("switching pages", () => {
     await expect.element(inTable("Corner Shop")).toBeVisible();
     expect(page.getByRole("textbox").query()).toBeNull();
   });
+
+  describe("the period, shared with the transactions' dates", () => {
+    /** Café Lumen two months ago, Corner Market today: the overview starts on this month. */
+    const IN_TWO_MONTHS = `
+      INSERT INTO accounts VALUES ('Everyday Checking', 'USD', 'Bank', NULL);
+      INSERT INTO sources (hash, remarks) VALUES (${SOURCE_HASH_SQL}, 'statement.csv');
+      INSERT INTO transactions (sort_key, id, source, account_name, amount, currency, counterparty, category, naive_date)
+        VALUES (1, '${OLDER}', ${SOURCE_HASH_SQL}, 'Everyday Checking', -500, 'USD', 'Café Lumen', NULL, '${addMonths(today(), -2)}');
+      INSERT INTO transactions (sort_key, id, source, account_name, amount, currency, counterparty, category, naive_date)
+        VALUES (2, '${NEWER}', ${SOURCE_HASH_SQL}, 'Everyday Checking', -4620, 'USD', 'Corner Market', NULL, '${today()}')
+    `;
+    const dateHeader = () => page.getByRole("button", { name: /^Date/ });
+
+    async function filterDates(name: RegExp) {
+      await userEvent.click(dateHeader());
+      await userEvent.click(page.getByRole("radio", { name }));
+      await userEvent.keyboard("{Escape}");
+    }
+
+    /** On the overview, then on the transactions, once they're shown. */
+    async function overviewThenTransactions() {
+      await loggedIn(await storedDatabase(IN_TWO_MONTHS));
+      await renderApp("/");
+      await expect.element(period("This month")).toHaveAttribute("aria-pressed", "true");
+    }
+
+    it("filters the transactions to the period the overview starts on", async () => {
+      await overviewThenTransactions();
+
+      await userEvent.click(tab("Transactions"));
+
+      await expect.element(inTable("Corner Market")).toBeVisible();
+      expect(inTable("Café Lumen").query()).toBeNull();
+    });
+
+    it("starts the transactions on that period when they're opened first", async () => {
+      await loggedIn(await storedDatabase(IN_TWO_MONTHS));
+      await renderApp("/transactions");
+
+      await expect.element(inTable("Corner Market")).toBeVisible();
+      expect(inTable("Café Lumen").query()).toBeNull();
+      await userEvent.click(tab("Overview"));
+      await expect.element(period("This month")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("filters the transactions to a period picked on the overview", async () => {
+      await overviewThenTransactions();
+      await showAllTime();
+
+      await userEvent.click(tab("Transactions"));
+
+      await expect.element(inTable("Café Lumen")).toBeVisible();
+      await expect.element(inTable("Corner Market")).toBeVisible();
+    });
+
+    it("shows dates filtered on the transactions as the overview's period", async () => {
+      await overviewThenTransactions();
+      await userEvent.click(tab("Transactions"));
+      await expect.element(inTable("Corner Market")).toBeVisible();
+
+      await filterDates(/^Last 3 months/);
+      await expect.element(inTable("Café Lumen")).toBeVisible();
+      await userEvent.click(tab("Overview"));
+
+      await expect.element(period("Last 3 months")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("shows every date on the transactions as all of them on the overview", async () => {
+      await overviewThenTransactions();
+      await userEvent.click(tab("Transactions"));
+      await expect.element(inTable("Corner Market")).toBeVisible();
+
+      await filterDates(/^Show all/);
+      await userEvent.click(tab("Overview"));
+
+      await expect.element(period("All")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("shares a custom range's dates", async () => {
+      await overviewThenTransactions();
+      await userEvent.click(period("Custom"));
+      const from = addMonths(today(), -3);
+      await userEvent.fill(page.getByLabelText("From").shown(), from);
+
+      await userEvent.click(tab("Transactions"));
+      await expect.element(inTable("Café Lumen")).toBeVisible();
+      await userEvent.click(dateHeader());
+
+      await expect.element(page.getByLabelText("From").shown()).toHaveValue(from);
+    });
+  });
+
+  describe("money in and out, linked to their transactions", () => {
+    /**
+     * This month: a salary in, and two spends. Two months ago: a refund in,
+     * and a spend.
+     */
+    const FLOWS = `
+      INSERT INTO accounts VALUES ('Everyday Checking', 'USD', 'Bank', NULL);
+      INSERT INTO sources (hash, remarks) VALUES (${SOURCE_HASH_SQL}, 'statement.csv');
+      INSERT INTO transactions (sort_key, id, source, account_name, amount, currency, counterparty, category, naive_date)
+      VALUES
+        (1, '${transactionId(1)}', ${SOURCE_HASH_SQL}, 'Everyday Checking', -500, 'USD', 'Café Lumen', NULL, '${addMonths(today(), -2)}'),
+        (2, '${transactionId(2)}', ${SOURCE_HASH_SQL}, 'Everyday Checking', 300, 'USD', 'Refund', NULL, '${addMonths(today(), -2)}'),
+        (3, '${transactionId(3)}', ${SOURCE_HASH_SQL}, 'Everyday Checking', -1200, 'USD', 'Bookshop', NULL, '${today()}'),
+        (4, '${transactionId(4)}', ${SOURCE_HASH_SQL}, 'Everyday Checking', 200000, 'USD', 'Salary', NULL, '${today()}'),
+        (5, '${transactionId(5)}', ${SOURCE_HASH_SQL}, 'Everyday Checking', -4620, 'USD', 'Corner Market', NULL, '${today()}')
+    `;
+    const flowLink = (name: "Money in" | "Money out") =>
+      page.getByRole("link", { name: new RegExp(`^${name}: `) });
+    const counterparties = () => columnTexts(COUNTERPARTY);
+    const headerButton = (name: string) =>
+      page.getByRole("button", { name: new RegExp(`^${name}`) });
+
+    async function onOverview() {
+      await loggedIn(await storedDatabase(FLOWS));
+      await renderApp("/");
+      await expect.element(flowLink("Money out")).toBeVisible();
+    }
+
+    it("opens the transactions behind the money out, the largest first", async () => {
+      await onOverview();
+
+      await userEvent.click(flowLink("Money out"));
+
+      await expect.poll(counterparties).toEqual(["Corner Market", "Bookshop"]);
+      await expect.element(tab("Transactions")).toHaveAttribute("aria-current", "page");
+    });
+
+    it("opens the transactions behind the money in", async () => {
+      await onOverview();
+
+      await userEvent.click(flowLink("Money in"));
+
+      await expect.poll(counterparties).toEqual(["Salary"]);
+    });
+
+    it("shows it in the amount's menu", async () => {
+      await onOverview();
+      await userEvent.click(flowLink("Money in"));
+      await expect.poll(counterparties).toEqual(["Salary"]);
+
+      await userEvent.click(headerButton("Amount"));
+
+      await expect.element(page.getByRole("radio", { name: "Largest first" })).toBeChecked();
+      await expect.element(page.getByRole("checkbox", { name: "Money in" })).toBeChecked();
+      await expect.element(page.getByRole("checkbox", { name: "Money out" })).not.toBeChecked();
+    });
+
+    it("keeps the overview's period", async () => {
+      await onOverview();
+      await showAllTime();
+
+      await userEvent.click(flowLink("Money out"));
+
+      await expect.poll(counterparties).toEqual(["Corner Market", "Bookshop", "Café Lumen"]);
+    });
+
+    it("sets the transactions' other filters and sort back as they start", async () => {
+      await onOverview();
+      await userEvent.click(tab("Transactions"));
+      await expect.element(inTable("Salary")).toBeVisible();
+      await userEvent.click(headerButton("Account"));
+      await userEvent.click(page.getByRole("checkbox", { name: "Everyday Checking" }));
+      await userEvent.keyboard("{Escape}");
+      await expect.element(inTable("Salary")).not.toBeInTheDocument();
+      await userEvent.click(tab("Overview"));
+
+      await userEvent.click(flowLink("Money out"));
+
+      await expect.poll(counterparties).toEqual(["Corner Market", "Bookshop"]);
+    });
+
+    describe("with accounts in other currencies", () => {
+      /**
+       * This month's spending. Checking shows dollars, its pounds converted to
+       * them; the Travel Card shows euros; the Wallet has no currency of its
+       * own, so its dollars count with the dollars and its euros with the euros.
+       */
+      const CURRENCIES = `
+        INSERT INTO accounts VALUES ('Checking', 'USD', 'Bank', NULL);
+        INSERT INTO accounts VALUES ('Travel Card', 'EUR', 'Card', NULL);
+        INSERT INTO accounts VALUES ('Wallet', NULL, 'Cash', NULL);
+        INSERT INTO sources (hash, remarks) VALUES (${SOURCE_HASH_SQL}, 'statement.csv');
+        INSERT INTO transactions (sort_key, id, source, account_name, amount, currency, counterparty, category, naive_date)
+        VALUES
+          (1, '${transactionId(1)}', ${SOURCE_HASH_SQL}, 'Checking', -4620, 'USD', 'Corner Market', NULL, '${today()}'),
+          (2, '${transactionId(2)}', ${SOURCE_HASH_SQL}, 'Checking', -1000, 'GBP', 'London Pub', NULL, '${today()}'),
+          (3, '${transactionId(3)}', ${SOURCE_HASH_SQL}, 'Travel Card', -2000, 'EUR', 'Café Sol', NULL, '${today()}'),
+          (4, '${transactionId(4)}', ${SOURCE_HASH_SQL}, 'Wallet', -500, 'USD', 'Street Food', NULL, '${today()}'),
+          (5, '${transactionId(5)}', ${SOURCE_HASH_SQL}, 'Wallet', -800, 'EUR', 'Bakery', NULL, '${today()}');
+        INSERT INTO conversions VALUES ('${transactionId(2)}', 'USD', -1270)
+      `;
+
+      it("shows only the transactions the overview counts in its currency", async () => {
+        await loggedIn(await storedDatabase(CURRENCIES));
+        await renderApp("/");
+        await expect.element(flowLink("Money out")).toMatchTextContent("$64");
+
+        await userEvent.click(flowLink("Money out"));
+
+        await expect
+          .poll(() => counterparties().toSorted())
+          .toEqual(["Corner Market", "London Pub", "Street Food"]);
+      });
+
+      it("shows how in the amount's menu", async () => {
+        await loggedIn(await storedDatabase(CURRENCIES));
+        await renderApp("/");
+        await userEvent.click(flowLink("Money out"));
+        await expect.poll(counterparties).toHaveLength(3);
+
+        await userEvent.click(headerButton("Amount"));
+
+        const box = (name: string) => page.getByRole("checkbox", { name: new RegExp(`^${name}`) });
+        await expect.element(box("EUR")).not.toBeChecked();
+        // Only the overview's: London Pub's pounds count in its account's dollars.
+        await expect.element(box("GBP")).not.toBeChecked();
+        await expect.element(box("USD")).toBeChecked();
+        await expect.element(box("Filter by account currency instead")).toBeChecked();
+      });
+    });
+
+    /** The link's style. */
+    const styleOf = (name: "Money in" | "Money out") => getComputedStyle(flowLink(name).element());
+
+    it("draws a line under one from the left while it's hovered, without moving the card", async () => {
+      await onOverview();
+      const card = page.getByRole("region", { name: "Cash flow" });
+      const before = rect(card).toJSON();
+      const line = () => styleOf("Money in").backgroundSize;
+      expect(line()).toBe("0% 3px");
+      expect(styleOf("Money in").transitionProperty).toBe("background-size");
+
+      await userEvent.hover(flowLink("Money in"));
+
+      // Held on the left, it grows from there.
+      expect(styleOf("Money in").backgroundPosition).toBe("0% 100%");
+      await expect.poll(line).toBe("100% 3px");
+      expect(rect(card).toJSON()).toEqual(before);
+    });
+
+    it("takes the line away to the right once it's no longer hovered", async () => {
+      await onOverview();
+      const line = () => styleOf("Money in").backgroundSize;
+      await userEvent.hover(flowLink("Money in"));
+      await expect.poll(line).toBe("100% 3px");
+
+      await userEvent.unhover(flowLink("Money in"));
+
+      // Held on the right, it shrinks towards there.
+      expect(styleOf("Money in").backgroundPosition).toBe("100% 100%");
+      await expect.poll(line).toBe("0% 3px");
+    });
+
+    it("draws the line at once where reduced motion is preferred", async () => {
+      await preferReducedMotion();
+      await onOverview();
+
+      expect(styleOf("Money out").transitionProperty).toBe("none");
+    });
+  });
 });
 
 describe("a version saved elsewhere", () => {
@@ -2462,7 +2725,7 @@ describe("undo and redo on the transactions page", () => {
       await editCounterparty("Corner Market", "Corner Shop");
       await showOverview();
       await userEvent.click(page.getByRole("button", { name: "Custom" }));
-      await userEvent.click(page.getByLabelText("From"));
+      await userEvent.click(page.getByLabelText("From").shown());
 
       await undo();
       // Give it the chance to (wrongly) undo.
