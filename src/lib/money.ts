@@ -14,6 +14,18 @@ export function decimalString({ amount, decimals }: Amount): Intl.StringNumericL
 }
 
 /**
+ * The sum of two amounts of one currency, in the decimals of whichever has
+ * more: 12.3 and 0.045 are 12.345.
+ */
+export function addAmounts(a: Amount, b: Amount): Amount {
+  const decimals = Math.max(a.decimals, b.decimals);
+  return {
+    amount: a.amount * 10 ** (decimals - a.decimals) + b.amount * 10 ** (decimals - b.decimals),
+    decimals,
+  };
+}
+
+/**
  * The formats made so far, by their options. Making one takes far longer
  * than formatting with it: showing every amount of a hundred thousand
  * transactions took seconds, making them each time.

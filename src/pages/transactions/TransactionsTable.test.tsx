@@ -4026,6 +4026,388 @@ describe("TransactionsTable", () => {
     });
   });
 
+  describe("the total of the amounts selected", () => {
+    const SHOWN = rows.slice(0, 20);
+    type AmountTotalOf = NonNullable<TableProps["amountTotalOf"]>;
+    /** Totals as the page's would be, but saying only how many rows they're of. */
+    let amountTotalOf: Mock<AmountTotalOf>;
+    beforeEach(() => {
+      amountTotalOf = vi.fn<AmountTotalOf>((totalled) => ({
+        currency: "USD",
+        amount: { amount: -100 * totalled.length, decimals: 2 },
+        estimated: false,
+      }));
+    });
+    const renderTotalling = (more: Partial<TableProps> = {}) =>
+      render(<TransactionsTable {...tableProps(SHOWN, { amountTotalOf, ...more })} />);
+    const total = () => page.getByText(/^Total /);
+    /** What the total was last asked of: its rows and the active one, as counterparties. */
+    const asked = () => {
+      const [totalled, active] = amountTotalOf.mock.lastCall!;
+      return { rows: totalled.map((row) => row.counterparty), active: active.counterparty };
+    };
+
+    it("says what several selected amounts come to", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+      expect(asked()).toEqual({
+        rows: ["Corner Market", "Shop 1", "Shop 2"],
+        active: "Corner Market",
+      });
+    });
+
+    it("shows only after a moment, fading in", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      // There already, but not to be seen yet.
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      expect(getComputedStyle(total().element()).visibility).toBe("hidden");
+      expect(getComputedStyle(total().element()).transitionProperty).toBe("opacity, visibility");
+      await expect.element(total()).toBeVisible();
+    });
+
+    it("never shows under a selection that's one cell again before the moment is up", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+
+      await userEvent.keyboard("{ArrowDown}");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+
+      expect(getComputedStyle(total().element()).visibility).toBe("hidden");
+    });
+
+    it("follows the total at once while it shows, without the wait again", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+      expect(getComputedStyle(total().element()).visibility).toBe("visible");
+    });
+
+    it("shows at once, without fading, for a total that comes just after it went", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+
+      // One cell, then two again, straight away.
+      await userEvent.keyboard("{ArrowDown}{Shift>}{ArrowDown}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      expect(getComputedStyle(total().element()).visibility).toBe("visible");
+      expect(getComputedStyle(total().element()).opacity).toBe("1");
+      const label = total().element().getBoundingClientRect();
+      const last = cellOf("Shop 2", AMOUNT).element().getBoundingClientRect();
+      expect(label.top - last.bottom).toBeLessThan(8);
+    });
+
+    it("waits again for a total that comes a while after it went", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(total()).not.toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      expect(getComputedStyle(total().element()).visibility).toBe("hidden");
+      await expect.element(total()).toBeVisible();
+    });
+
+    it("waits for a total that comes just after one that never showed", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+
+      // Two cells, one, then two again, all before the first could show.
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}{ArrowDown}{Shift>}{ArrowDown}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      expect(getComputedStyle(total().element()).visibility).toBe("hidden");
+      await expect.element(total()).toBeVisible();
+    });
+
+    it("says an estimated total as about that", async () => {
+      amountTotalOf.mockReturnValue({
+        currency: "EUR",
+        amount: { amount: 1563, decimals: 2 },
+        estimated: true,
+      });
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total ≈ +€15.63");
+    });
+
+    it("sits just under the last of them, starting where the cell does", async () => {
+      await renderTotalling();
+      await makeActive("Shop 3", AMOUNT);
+
+      // Selected upwards: the last is still the lowest.
+      await userEvent.keyboard("{Shift>}{ArrowUp}{ArrowUp}{/Shift}");
+
+      await expect.element(total()).toBeVisible();
+      const label = total().element().getBoundingClientRect();
+      const last = cellOf("Shop 3", AMOUNT).element().getBoundingClientRect();
+      expect(label.top).toBeGreaterThanOrEqual(last.bottom);
+      expect(label.top - last.bottom).toBeLessThan(8);
+      expect(Math.abs(label.left - last.left)).toBeLessThan(2);
+    });
+
+    it("follows the selection as it grows and shrinks", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+      await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      const label = total().element().getBoundingClientRect();
+      const last = cellOf("Shop 1", AMOUNT).element().getBoundingClientRect();
+      expect(label.top - last.bottom).toBeLessThan(8);
+    });
+
+    it("says it while the amounts are dragged over", async () => {
+      await renderTotalling();
+
+      await mouse.down(pointIn(cellOf("Corner Market", AMOUNT).element()));
+      await mouse.move(pointIn(cellOf("Shop 2", AMOUNT).element()));
+
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+      await mouse.up(pointIn(cellOf("Shop 2", AMOUNT).element()));
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+    });
+
+    it("says nothing of one amount", async () => {
+      await renderTotalling();
+
+      await makeActive("Corner Market", AMOUNT);
+
+      expect(total().query()).toBeNull();
+      expect(amountTotalOf).not.toHaveBeenCalled();
+    });
+
+    it("goes once the selection is one cell again", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+
+      await userEvent.keyboard("{ArrowDown}");
+
+      await expect.element(total()).not.toBeVisible();
+    });
+
+    it("says nothing when the selection reaches into another column", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+
+      await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+
+      await expect.element(total()).not.toBeVisible();
+    });
+
+    it("says nothing of several cells of another column", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", COUNTERPARTY);
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      expect(selectedCells()).toHaveLength(2);
+      expect(total().query()).toBeNull();
+      expect(amountTotalOf).not.toHaveBeenCalled();
+    });
+
+    it("totals the amounts of every range, under the lowest of them", async () => {
+      await renderTotalling();
+      await makeActive("Shop 4", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      await ctrlClick(cellOf("Corner Market", AMOUNT));
+
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+      expect(asked()).toEqual({
+        rows: ["Corner Market", "Shop 4", "Shop 5"],
+        active: "Corner Market",
+      });
+      const label = total().element().getBoundingClientRect();
+      const last = cellOf("Shop 5", AMOUNT).element().getBoundingClientRect();
+      expect(label.top).toBeGreaterThanOrEqual(last.bottom);
+      expect(label.top - last.bottom).toBeLessThan(8);
+    });
+
+    it("totals two separate amounts", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+
+      await ctrlClick(cellOf("Shop 3", AMOUNT));
+
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      expect(asked()).toEqual({ rows: ["Corner Market", "Shop 3"], active: "Shop 3" });
+    });
+
+    it("counts an amount once, though two ranges cover it", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+
+      await ctrlClick(cellOf("Shop 1", AMOUNT));
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+
+      await expect.element(total()).toHaveTextContent("Total $4.00");
+      expect(asked()).toEqual({
+        rows: ["Corner Market", "Shop 1", "Shop 2", "Shop 3"],
+        active: "Shop 1",
+      });
+    });
+
+    it("says nothing when a range of another column is selected too", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+
+      await ctrlClick(cellOf("Shop 3", CATEGORY));
+
+      await expect.element(total()).not.toBeVisible();
+    });
+
+    it("says nothing of whole rows", async () => {
+      await renderTotalling();
+
+      await userEvent.click(page.elementLocator(numberFor("Corner Market")));
+      await userEvent.click(page.elementLocator(numberFor("Shop 1")), { modifiers: ["Shift"] });
+
+      expect(selectedCells().length).toBeGreaterThan(2);
+      expect(total().query()).toBeNull();
+    });
+
+    it("says nothing when the amounts have no total", async () => {
+      amountTotalOf.mockReturnValue(null);
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      expect(selectedCells()).toHaveLength(2);
+      expect(amountTotalOf).toHaveBeenCalled();
+      expect(total().query()).toBeNull();
+    });
+
+    it("says nothing in a table that isn't told what amounts come to", async () => {
+      await render(<TransactionsTable {...tableProps(SHOWN)} />);
+      await makeActive("Corner Market", AMOUNT);
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      expect(selectedCells()).toHaveLength(2);
+      expect(total().query()).toBeNull();
+    });
+
+    it("lets a press through to the cell under it", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+      const label = total().element().getBoundingClientRect();
+
+      const point = { x: label.left + label.width / 2, y: label.top + label.height / 2 };
+      await mouse.down(point);
+      await mouse.up(point);
+
+      expect(activeCell()).toBe(cellOf("Shop 2", AMOUNT).element());
+      await expect.element(total()).not.toBeVisible();
+    });
+
+    it("totals again once a selected amount changes", async () => {
+      const change = await renderChangeable(tableProps(SHOWN, { amountTotalOf }));
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      const before = amountTotalOf.mock.calls.length;
+
+      change(
+        tableProps(SHOWN.with(1, { ...SHOWN[1]!, amount: 5000, decimals: 2 }), { amountTotalOf }),
+      );
+
+      await expect.poll(() => amountTotalOf.mock.calls.length).toBeGreaterThan(before);
+      expect(amountTotalOf.mock.lastCall![0][1]).toMatchObject({ amount: 5000 });
+    });
+
+    it("isn't worked out again as the page scrolls", async () => {
+      await render(<TransactionsTable {...tableProps(rows, { amountTotalOf })} />);
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+      const before = amountTotalOf.mock.calls.length;
+
+      window.scrollTo(0, 200 * ROW_HEIGHT);
+      await expect.element(page.getByText("Shop 200", { exact: true })).toBeVisible();
+
+      expect(amountTotalOf.mock.calls.length).toBe(before);
+    });
+
+    it("stays under an amount that's scrolled far out of view, to come back to", async () => {
+      await render(<TransactionsTable {...tableProps(rows, { amountTotalOf })} />);
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+
+      window.scrollTo(0, 5000 * ROW_HEIGHT);
+      await expect.element(page.getByText("Shop 5000", { exact: true })).toBeVisible();
+      window.scrollTo(0, 0);
+
+      // Not Corner Market, the active cell's row, which stays rendered.
+      await expect.element(page.getByText("Shop 1", { exact: true })).toBeVisible();
+      await expect.element(total()).toHaveTextContent("Total $2.00");
+      const label = total().element().getBoundingClientRect();
+      const last = cellOf("Shop 1", AMOUNT).element().getBoundingClientRect();
+      expect(label.top - last.bottom).toBeLessThan(8);
+    });
+
+    it("goes while a row is picked to mark the selected ones against", async () => {
+      await renderTotalling({
+        actionBar: {
+          canUndo: false,
+          canRedo: false,
+          add: () => {},
+          deleteRows: () => {},
+          mark: () => () => {},
+          unmark: () => {},
+          exists: () => true,
+          render: (actions) => <ActionBar {...actions} />,
+        },
+      });
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await expect.element(total()).toBeVisible();
+
+      await userEvent.click(page.getByRole("button", { name: "Mark as duplicate", exact: true }));
+
+      await expect.element(total()).not.toBeVisible();
+    });
+  });
+
   describe("dragging", () => {
     it("selects a range from the pressed cell to the one released over, ending the edit", async () => {
       await renderTable();

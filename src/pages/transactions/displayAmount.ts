@@ -1,6 +1,7 @@
 /**
- * A transaction's amount in the currency its account displays in, for a
- * transaction in another: what the page shows beside its own amount.
+ * A transaction's amount in another currency than its own: in the one its
+ * account displays in, which the page shows beside its own amount, or in
+ * any other (see `amountsIn`).
  */
 import { dayOf } from "../../../workers/currency/chunks.ts";
 import {
@@ -35,6 +36,50 @@ export function displayCurrencies(accounts: readonly AccountCurrency[]) {
 }
 
 /**
+ * A transaction's amount in some currency: its own, in its own currency, or
+ * the conversion stored to the currency, or without one, what the exchange
+ * rates make of the transaction (`estimated`). `amount` is null when it has
+ * none of them.
+ */
+export type ConvertedAmount = { amount: Amount | null; estimated: boolean };
+
+/**
+ * Finds a transaction's amount in a currency (see `ConvertedAmount`), by
+ * `rates` where it isn't the transaction's own and no conversion to it is
+ * stored. `currencies` tell the decimals an estimate is rounded to.
+ */
+export function amountsIn(currencies: readonly Currency[], rates: Rates) {
+  const decimals = new Map(currencies.map(({ code, stored_decimals }) => [code, stored_decimals]));
+  // Many transactions share a date: its day is worked out once.
+  const days = new Map<string, number | undefined>();
+  const dayOn = (date: string) => {
+    if (!days.has(date)) days.set(date, dayOf(date));
+    return days.get(date);
+  };
+
+  return (transaction: ListedTransaction, currency: string): ConvertedAmount => {
+    if (currency === transaction.currency)
+      return {
+        amount: { amount: transaction.amount, decimals: transaction.decimals },
+        estimated: false,
+      };
+    const stored = conversionTo(transaction, currency);
+    if (stored !== undefined) return { amount: stored, estimated: false };
+
+    const day = dayOn(transaction.naive_date);
+    const stores = decimals.get(currency);
+    const units =
+      day === undefined || stores === undefined
+        ? undefined
+        : fallbackUnits(rates, transaction, day, currency, stores);
+    return {
+      amount: units === undefined ? null : { amount: units, decimals: stores! },
+      estimated: units !== undefined,
+    };
+  };
+}
+
+/**
  * Finds a transaction's amount in the currency its account displays in (see
  * `DisplayAmount`), by `rates` where none is stored. Null for a transaction
  * that needs none: one in that currency already, or in an account that
@@ -46,30 +91,11 @@ export function displayAmounts(
   rates: Rates,
 ) {
   const displayOf = displayCurrencies(accounts);
-  const decimals = new Map(currencies.map(({ code, stored_decimals }) => [code, stored_decimals]));
-  // Many transactions share a date: its day is worked out once.
-  const days = new Map<string, number | undefined>();
-  const dayOn = (date: string) => {
-    if (!days.has(date)) days.set(date, dayOf(date));
-    return days.get(date);
-  };
+  const amountIn = amountsIn(currencies, rates);
 
   return (transaction: ListedTransaction): DisplayAmount | null => {
     const currency = displayOf(transaction);
     if (currency === null || currency === transaction.currency) return null;
-    const stored = conversionTo(transaction, currency);
-    if (stored !== undefined) return { currency, amount: stored, estimated: false };
-
-    const day = dayOn(transaction.naive_date);
-    const stores = decimals.get(currency);
-    const units =
-      day === undefined || stores === undefined
-        ? undefined
-        : fallbackUnits(rates, transaction, day, currency, stores);
-    return {
-      currency,
-      amount: units === undefined ? null : { amount: units, decimals: stores! },
-      estimated: units !== undefined,
-    };
+    return { currency, ...amountIn(transaction, currency) };
   };
 }

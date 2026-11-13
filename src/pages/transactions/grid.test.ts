@@ -6,6 +6,7 @@ import {
   cellAtPoint,
   clampSelection,
   collapsed,
+  columnCells,
   contains,
   covering,
   covers,
@@ -15,6 +16,7 @@ import {
   move,
   ranging,
   rowsCovered,
+  sameSelection,
   tab,
   target,
   type Direction,
@@ -246,6 +248,57 @@ describe("covering", () => {
     const cells = Array.from({ length: 500_000 }, (_, row) => at(row, row % 3));
 
     expect(covering(cells)).toEqual(ranging(at(0, 0), at(499_999, 2)));
+  });
+});
+
+describe("sameSelection", () => {
+  it("is so for the same ranges with the same cell active", () => {
+    expect(sameSelection(ranging(at(1, 2), at(3, 2)), ranging(at(1, 2), at(3, 2)))).toBe(true);
+    expect(
+      sameSelection(
+        adding(ranging(at(1, 2), at(3, 2)), at(5, 1)),
+        adding(ranging(at(1, 2), at(3, 2)), at(5, 1)),
+      ),
+    ).toBe(true);
+  });
+
+  it("isn't for another active cell, head or earlier range", () => {
+    const selection = adding(ranging(at(1, 2), at(3, 2)), at(5, 1));
+
+    expect(sameSelection(selection, adding(ranging(at(1, 2), at(3, 2)), at(6, 1)))).toBe(false);
+    expect(sameSelection(selection, extendTo(selection, at(6, 1)))).toBe(false);
+    expect(sameSelection(selection, adding(ranging(at(1, 2), at(4, 2)), at(5, 1)))).toBe(false);
+    expect(sameSelection(selection, collapsed(at(5, 1)))).toBe(false);
+  });
+
+  it("isn't for the same cells selected from the other end", () => {
+    // Another cell is active, which what's worked out from a selection can depend on.
+    expect(sameSelection(ranging(at(1, 2), at(3, 2)), ranging(at(3, 2), at(1, 2)))).toBe(false);
+  });
+});
+
+describe("columnCells", () => {
+  it("is the one cell's column and row", () => {
+    expect(columnCells(collapsed(at(3, 2)))).toEqual({ column: 2, rows: [3] });
+  });
+
+  it("is a range's rows, top to bottom, whichever end it was selected from", () => {
+    expect(columnCells(ranging(at(4, 2), at(2, 2)))).toEqual({ column: 2, rows: [2, 3, 4] });
+  });
+
+  it("counts a row once, though several ranges cover it", () => {
+    const selection = extendTo(adding(ranging(at(1, 2), at(3, 2)), at(6, 2)), at(2, 2));
+
+    expect(columnCells(selection)).toEqual({ column: 2, rows: [1, 2, 3, 4, 5, 6] });
+  });
+
+  it("is null for a range across columns", () => {
+    expect(columnCells(ranging(at(1, 2), at(3, 3)))).toBeNull();
+  });
+
+  it("is null when an earlier range is in another column", () => {
+    expect(columnCells(adding(ranging(at(1, 1), at(3, 1)), at(5, 2)))).toBeNull();
+    expect(columnCells(adding(collapsed(at(1, 2)), at(5, 1)))).toBeNull();
   });
 });
 

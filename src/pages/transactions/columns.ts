@@ -18,6 +18,7 @@ import {
   parseRemarks,
   type ParseResult,
 } from "./fields.ts";
+import { amountTotalLabel, type AmountTotal } from "./amountTotal.ts";
 import type { DisplayAmount } from "./displayAmount.ts";
 import { marksNote } from "./marks.ts";
 import type { MenuConfig } from "./menu.ts";
@@ -109,6 +110,12 @@ export function remarksNote(row: TransactionRow, context: NoteContext) {
   return notes.filter((note) => note !== null).join(" ") || null;
 }
 
+/** What a column's total is worked out from, besides the rows. */
+export type TotalContext = {
+  /** What rows' amounts come to, `active` being the active cell's row (see `amountTotals`). */
+  amountTotalOf: (rows: readonly TransactionRow[], active: TransactionRow) => AmountTotal | null;
+};
+
 export type TransactionColumnMeta = {
   /** The column's CSS grid track. */
   track: string;
@@ -122,6 +129,16 @@ export type TransactionColumnMeta = {
    * what's worked out about the row, rather than typed in.
    */
   note?: (row: TransactionRow, context: NoteContext) => string | null;
+  /**
+   * What the table says under the column's cells while several of them, and
+   * no others, are selected: what those of `rows` come to, `active` being
+   * the active cell's row. Null when there's nothing to say of them.
+   */
+  total?: (
+    rows: readonly TransactionRow[],
+    active: TransactionRow,
+    context: TotalContext,
+  ) => string | null;
   /** Absent for read-only columns. */
   editor?: CellEditor;
   /** Its header's menu, for sorting or filtering the transactions by the column. */
@@ -205,6 +222,10 @@ export const columns = helper.columns([
       // Zero shows as nothing, like any cleared cell: clearing an amount stores 0.
       display: (row) =>
         roundsToZero(row, row.currency) ? "" : formatMoney(row, row.currency, { sign: "in" }),
+      total: (rows, active, { amountTotalOf }) => {
+        const total = amountTotalOf(rows, active);
+        return total && amountTotalLabel(total);
+      },
       editor: {
         field: "amount",
         // The number; the currency is the prefix.

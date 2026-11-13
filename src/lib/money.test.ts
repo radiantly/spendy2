@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMoney, formatMoneyNumber, roundsToZero } from "./money.ts";
+import { addAmounts, formatMoney, formatMoneyNumber, roundsToZero } from "./money.ts";
 
 /** An amount stored with `decimals`: 1234 with 2 is 12.34. */
 const a = (amount: number, decimals: number) => ({ amount, decimals });
@@ -155,5 +155,21 @@ describe("formatMoneyNumber", () => {
     expect(formatMoneyNumber(a(-500, 2), "USD", { sign })).toBe(out);
     expect(formatMoneyNumber(a(500, 2), "USD", { sign })).toBe(moneyIn);
     expect(formatMoneyNumber(a(0, 2), "USD", { sign })).toBe("0.00");
+  });
+});
+
+describe("addAmounts", () => {
+  it("adds amounts stored with the same decimals", () => {
+    expect(addAmounts(a(-1250, 2), a(-375, 2))).toEqual(a(-1625, 2));
+    expect(addAmounts(a(-1250, 2), a(2000, 2))).toEqual(a(750, 2));
+  });
+
+  it("keeps the decimals of whichever has more", () => {
+    expect(addAmounts(a(-1230, 2), a(-45, 3))).toEqual(a(-12_345, 3));
+    expect(addAmounts(a(3333, 4), a(-5, 0))).toEqual(a(-46_667, 4));
+  });
+
+  it("leaves an amount as it is, added to nothing", () => {
+    expect(addAmounts(a(0, 0), a(3333, 4))).toEqual(a(3333, 4));
   });
 });

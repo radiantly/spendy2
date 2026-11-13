@@ -23,7 +23,7 @@ import {
 } from "../../db/queries/transactions.ts";
 import type { HistoryDirection } from "../../lib/historyKey.ts";
 import type { TableActions } from "./ActionBar.tsx";
-import { columns, features, type CellEditor } from "./columns.ts";
+import { columns, features, type CellEditor, type TotalContext } from "./columns.ts";
 import type { DisplayAmount } from "./displayAmount.ts";
 import { selectBetween, selectionAnchor, textOffsetAtPoint, wordAt } from "./caret.ts";
 import { historyAvailable, type EditHandle } from "./editHandle.ts";
@@ -38,6 +38,7 @@ import {
   cellAtPoint,
   clampSelection,
   collapsed,
+  columnCells,
   contains,
   covering,
   extend,
@@ -47,6 +48,7 @@ import {
   ranging,
   rowsCovered,
   samePosition,
+  sameSelection,
   tab,
   type Bounds,
   type CellPosition,
@@ -77,6 +79,7 @@ import {
   TableRow,
 } from "./TableParts.tsx";
 import { gridTemplate, HEADER_HEIGHT, ROW_HEIGHT } from "./tableLayout.ts";
+import { TOOLTIP_FADE, useTooltips } from "./tooltips.ts";
 import { useMouseDrag, type Point } from "./useMouseDrag.ts";
 import { sortedBy, type MenuColumn, type Sort } from "./view.ts";
 
@@ -250,6 +253,12 @@ type TransactionsTableProps = {
    * cell to say after its remarks (see `remarksNote`). Without, none does.
    */
   displayAmountOf?: (row: TransactionRow) => DisplayAmount | null;
+  /**
+   * What rows' amounts come to, `active` being the active cell's row, for
+   * the total under the amounts selected (see the columns' `total`).
+   * Without, there's no total.
+   */
+  amountTotalOf?: TotalContext["amountTotalOf"];
   /** Changes to store; several at once when a range is cleared. */
   onCommit: (changes: TransactionChange[]) => void;
   /**
@@ -311,6 +320,8 @@ type TransactionsTableProps = {
  */
 /** For a table that isn't told the rows' amounts in their accounts' currencies. */
 const noDisplayAmount = () => null;
+/** For a table that isn't told what amounts come to. */
+const noAmountTotal = () => null;
 
 function TransactionsTable({
   rows,
@@ -320,6 +331,7 @@ function TransactionsTable({
   accounts,
   currencies,
   displayAmountOf = noDisplayAmount,
+  amountTotalOf = noAmountTotal,
   onCommit,
   lastUndoOrRedo,
   onUndoOrRedo,
@@ -407,6 +419,12 @@ function TransactionsTable({
       return value && holdSelection(value);
     });
   }
+
+  // What the selected cells come to, said under the last of them (see
+  // `selectionTotal`). Found once for the cells selected, though the table
+  // renders again as the page scrolls: a whole column can be selected.
+  const [findTotalOnce] = useState(totalFinder);
+  const total = selection && findTotalOnce(selection, rows, amountTotalOf);
 
   // The edit closes, unsaved, if its row goes (deleted elsewhere).
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -1394,6 +1412,8 @@ function TransactionsTable({
                 picked={pickedRow !== null}
               />
             ))}
+          {/* Not while picking: the row picked isn't what the total is of. */}
+          <RangeTotal total={picking === null ? total : null} template={template} />
         </div>
       </TableFrame>
       {/* After the grid, so it's after it from the keyboard too. */}
@@ -1433,6 +1453,118 @@ function RangeOutline({
         // Grid lines count from 1, and the row numbers' track comes first.
         style={{ gridColumn: picked ? "1 / -1" : `${area.left + 2} / ${area.right + 3}` }}
       />
+    </div>
+  );
+}
+
+/** What the selected cells come to: what to say, and the cell to say it under. */
+type SelectionTotal = { text: string; column: number; under: number };
+
+/**
+ * What `selection`'s cells come to, while they're several cells of one
+ * column, which has a total (see the columns' `total`) with something to
+ * say of them: said under the last of them. Null otherwise.
+ */
+function selectionTotal(
+  selection: GridSelection,
+  rows: readonly TransactionRow[],
+  amountTotalOf: TotalContext["amountTotalOf"],
+): SelectionTotal | null {
+  const cells = columnCells(selection);
+  if (cells === null || cells.rows.length < 2) return null;
+  const text = columns[cells.column]!.meta!.total?.(
+    cells.rows.map((row) => rows[row]!),
+    rows[selection.active.row]!,
+    { amountTotalOf },
+  );
+  return text == null ? null : { text, column: cells.column, under: cells.rows.at(-1)! };
+}
+
+/**
+ * `selectionTotal`, but only worked out again for another selection, other
+ * rows or another way to total them: what it came to last is kept.
+ */
+function totalFinder() {
+  let last: {
+    selection: GridSelection;
+    rows: readonly TransactionRow[];
+    amountTotalOf: TotalContext["amountTotalOf"];
+    total: SelectionTotal | null;
+  } | null = null;
+  return (
+    selection: GridSelection,
+    rows: readonly TransactionRow[],
+    amountTotalOf: TotalContext["amountTotalOf"],
+  ) => {
+    if (
+      last === null ||
+      !sameSelection(last.selection, selection) ||
+      last.rows !== rows ||
+      last.amountTotalOf !== amountTotalOf
+    )
+      last = {
+        selection,
+        rows,
+        amountTotalOf,
+        total: selectionTotal(selection, rows, amountTotalOf),
+      };
+    return last.total;
+  };
+}
+
+/** The total's label among the tooltips (see `useTooltips`): the only one of its set. */
+const TOTAL_TOOLTIP = "total";
+
+/**
+ * What the selected cells of a column come to (see `selectionTotal`): a
+ * label under the last of them, starting where the cell does. It's drawn in
+ * the grid as the ranges' outlines are, rather than as a popup of a cell
+ * like an edit's error, since its cell may be scrolled far out of view and
+ * not rendered. Presses go through it to the cells under it.
+ *
+ * It comes and goes as the action bar's tooltips do (see `useTooltips`): it
+ * fades in a moment after there's a total, rather than flickering under a
+ * selection on its way to somewhere else, and fades out once there's none.
+ * A total that comes just after one went shows at once. While it shows, it
+ * follows the total at once.
+ */
+function RangeTotal({ total, template }: { total: SelectionTotal | null; template: string }) {
+  const has = total !== null;
+  // The one tooltip there is to show: wanted while there's a total.
+  const tooltips = useTooltips();
+  const want = useEffectEvent(() => tooltips.hover(TOTAL_TOOLTIP));
+  const hide = useEffectEvent(() => tooltips.hide());
+  useEffect(() => {
+    if (!has) return;
+    want();
+    return () => hide();
+  }, [has]);
+  const open = has && tooltips.shown !== null;
+  // It fades in and out, but not when it's back just after it went.
+  const fades = !(open && tooltips.shown!.swapped);
+  // The last there was: what fades out, once there's none.
+  const [last, setLast] = useState(total);
+  if (has && total !== last) setLast(total);
+  const drawn = total ?? last;
+  if (drawn === null) return null;
+
+  return (
+    <div
+      role="presentation"
+      className="pointer-events-none absolute inset-x-0 grid"
+      // Below the cell's box, which ends with the line under its row.
+      style={{ gridTemplateColumns: template, top: (drawn.under + 1) * ROW_HEIGHT + 1 }}
+    >
+      <div
+        // Shaped as an edit's error is (see EditableCell).
+        className={`mt-1 w-max rounded-md border border-line bg-surface px-2 py-1 font-sans text-xs leading-4 whitespace-nowrap text-ink tabular-nums shadow-sm ${
+          open ? "opacity-100" : "invisible opacity-0"
+        } ${fades ? TOOLTIP_FADE : ""}`}
+        // Grid lines count from 1, and the row numbers' track comes first.
+        style={{ gridColumn: drawn.column + 2 }}
+      >
+        {drawn.text}
+      </div>
     </div>
   );
 }

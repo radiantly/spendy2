@@ -200,6 +200,31 @@ export function rowsCovered(selection: GridSelection): number[] {
   return [...rows].sort((a, b) => a - b);
 }
 
+/** Whether two selections are the same ranges, in the same order, with the same cell active. */
+export function sameSelection(a: GridSelection, b: GridSelection) {
+  return (
+    samePosition(a.active, b.active) &&
+    samePosition(a.head, b.head) &&
+    a.earlier.length === b.earlier.length &&
+    a.earlier.every(
+      (range, index) =>
+        samePosition(range.from, b.earlier[index]!.from) &&
+        samePosition(range.to, b.earlier[index]!.to),
+    )
+  );
+}
+
+/**
+ * The column every cell of `selection`'s ranges is in, with their rows, each
+ * once, top to bottom. Null when they're in several columns.
+ */
+export function columnCells(selection: GridSelection): { column: number; rows: number[] } | null {
+  const column = selection.active.column;
+  return areas(selection).every(({ left, right }) => left === column && right === column)
+    ? { column, rows: rowsCovered(selection) }
+    : null;
+}
+
 /** The smallest selection covering every one of `cells`, active at its top left. */
 export function covering(cells: readonly CellPosition[]): GridSelection | null {
   const [first] = cells;

@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   TbArrowBackUp,
   TbArrowDown,
@@ -25,6 +17,7 @@ import {
 import { VscCaseSensitive, VscRegex } from "react-icons/vsc";
 import type { MarkKind } from "./marks.ts";
 import type { SearchQuery } from "./search.ts";
+import { TOOLTIP_FADE, useTooltips } from "./tooltips.ts";
 
 /**
  * While the selected rows are being marked as `kind`, and the row to mark
@@ -75,50 +68,6 @@ export type TableActions = {
   picking: PickingActions | null;
   search: SearchActions;
 };
-
-/** How long the pointer rests on a button before its tooltip shows (ms). */
-const TOOLTIP_DELAY = 500;
-/** How soon after a tooltip hides the next shows without the wait (ms). */
-const TOOLTIP_SKIP_DELAY = 300;
-
-/**
- * Which of a set of buttons shows its tooltip: one at a time, after the
- * pointer rests on it a moment, or at once on keyboard focus. Once one has
- * shown, moving straight on to another shows that one at once, as tooltips
- * do, until the pointer has been off them for a moment. `swapped` is set
- * for one shown straight on from another, which takes its place at once
- * rather than fading in.
- */
-function useTooltips() {
-  const [shown, setShown] = useState<{ id: string; swapped: boolean } | null>(null);
-  const timerRef = useRef(0);
-  // Whether a tooltip has just shown, so the next one needn't wait.
-  const warmRef = useRef(false);
-  useEffect(() => () => clearTimeout(timerRef.current), []);
-
-  function showNow(id: string) {
-    clearTimeout(timerRef.current);
-    setShown({ id, swapped: warmRef.current });
-    warmRef.current = true;
-  }
-
-  return {
-    shown,
-    showNow,
-    hover(id: string) {
-      clearTimeout(timerRef.current);
-      if (warmRef.current) showNow(id);
-      else timerRef.current = window.setTimeout(() => showNow(id), TOOLTIP_DELAY);
-    },
-    hide() {
-      clearTimeout(timerRef.current);
-      setShown(null);
-      timerRef.current = window.setTimeout(() => {
-        warmRef.current = false;
-      }, TOOLTIP_SKIP_DELAY);
-    },
-  };
-}
 
 type Tooltips = ReturnType<typeof useTooltips>;
 
@@ -192,7 +141,7 @@ function IconButton({
         role="tooltip"
         className={`pointer-events-none absolute bottom-full left-1/2 mb-2 -translate-x-1/2 rounded-md bg-ink px-2 py-1 text-xs font-medium whitespace-nowrap text-canvas ${
           open ? "opacity-100" : "invisible opacity-0"
-        } ${fades ? "transition-[opacity,visibility] duration-150" : ""}`}
+        } ${fades ? TOOLTIP_FADE : ""}`}
       >
         {label}
       </span>

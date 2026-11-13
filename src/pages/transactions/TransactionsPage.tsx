@@ -24,6 +24,7 @@ import { useRates } from "../../lib/rates/load.ts";
 import { chunksFor } from "../../lib/rates/rates.ts";
 import { useUndoRedo } from "../shell/historyKeys.ts";
 import ActionBar from "./ActionBar.tsx";
+import { amountTotals } from "./amountTotal.ts";
 import { ColumnMenu, TableMenu } from "./ColumnMenus.tsx";
 import { transactionsCsv } from "./csv.ts";
 import { displayAmounts, displayCurrencies } from "./displayAmount.ts";
@@ -126,6 +127,10 @@ function TransactionsPage() {
   // Each transaction's amount in the currency its account displays in: by
   // the exchange rates where no conversion is stored, once they've arrived.
   const displayAmountOf = displayAmounts(loaded.accounts, currencies, rates);
+  // What transactions' amounts come to together, by the same.
+  const amountTotalOf = amountTotals(loaded.accounts, currencies, rates);
+  // The table's rows are the transactions read, which have their conversions.
+  const listed = (row: { id: string }) => loaded.rows[loaded.positions.get(row.id)!]!;
   // Edits, adds and their undos keep the rows' positions: only reading them
   // again makes new ones.
   let current = shown;
@@ -332,8 +337,8 @@ function TransactionsPage() {
           categories={categories}
           accounts={accounts}
           currencies={currencies}
-          // The table's rows are the transactions read, which have their conversions.
-          displayAmountOf={(row) => displayAmountOf(loaded.rows[loaded.positions.get(row.id)!]!)}
+          displayAmountOf={(row) => displayAmountOf(listed(row))}
+          amountTotalOf={(rows, active) => amountTotalOf(rows.map(listed), listed(active))}
           onCommit={commit}
           lastUndoOrRedo={loaded.lastUndoOrRedo}
           onUndoOrRedo={undoOrRedo}
