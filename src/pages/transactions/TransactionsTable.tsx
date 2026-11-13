@@ -33,15 +33,18 @@ import EditableCell, {
   type SubmitResult,
 } from "./EditableCell.tsx";
 import {
-  bounds,
+  adding,
+  areas,
   cellAtPoint,
   clampSelection,
   collapsed,
   contains,
   covering,
   extend,
+  extendTo,
   isRange,
   move,
+  ranging,
   rowsCovered,
   samePosition,
   tab,
@@ -169,12 +172,29 @@ export type Added = { id: string; column: number };
  */
 type HeldCell = { id: string; column: number; row: number };
 
-/** A selection held as its cells (see `HeldCell`), so it follows their rows. */
-type HeldSelection = { active: HeldCell; head: HeldCell };
+/**
+ * A selection held as its cells (see `HeldCell`), so it follows their rows:
+ * the corners of each of its ranges, the earlier ones too (see grid.ts).
+ */
+type HeldSelection = {
+  active: HeldCell;
+  head: HeldCell;
+  earlier: readonly { from: HeldCell; to: HeldCell }[];
+};
 
 /** Whether two held cells are the same, found at the same row. */
 const sameHeld = (a: HeldCell, b: HeldCell) =>
   a.id === b.id && a.column === b.column && a.row === b.row;
+
+/** Whether two held selections hold the same cells, found at the same rows. */
+const sameHeldSelection = (a: HeldSelection, b: HeldSelection) =>
+  sameHeld(a.active, b.active) &&
+  sameHeld(a.head, b.head) &&
+  a.earlier.length === b.earlier.length &&
+  a.earlier.every(
+    (range, index) =>
+      sameHeld(range.from, b.earlier[index]!.from) && sameHeld(range.to, b.earlier[index]!.to),
+  );
 
 /**
  * A header cell: a column's, by the column's index, or the corner's, over
@@ -192,7 +212,7 @@ type Picking = {
   /** By id, as sorting and filtering can move them while picking. */
   marked: string[];
   /** The selection picking started from, which cancelling goes back to. */
-  from: { active: HeldCell; head: HeldCell };
+  from: HeldSelection;
   /**
    * The latest undo or redo when it started. Another ends it, as it can take
    * away rows being marked.
@@ -351,11 +371,25 @@ function TransactionsTable({
   // there is), which it then follows.
   const [held, setHeld] = useState<HeldSelection | null>(null);
 
+  /** `selection`, held by its cells' rows' transactions. */
+  const holdSelection = (selection: GridSelection): HeldSelection => ({
+    active: hold(selection.active),
+    head: hold(selection.head),
+    earlier: selection.earlier.map(({ from, to }) => ({ from: hold(from), to: hold(to) })),
+  });
+
   /** Where `held` is now, as positions in `rows`. */
   function whereSelected(held: HeldSelection | null): GridSelection | null {
     if (held === null) return null;
-    const active = whereHeld(held.active) ?? held.active;
-    return clampSelection({ active, head: whereHeld(held.head) ?? held.head }, size);
+    const where = (cell: HeldCell): CellPosition => whereHeld(cell) ?? cell;
+    return clampSelection(
+      {
+        active: where(held.active),
+        head: where(held.head),
+        earlier: held.earlier.map(({ from, to }) => ({ from: where(from), to: where(to) })),
+      },
+      size,
+    );
   }
   const selection = whereSelected(held);
 
@@ -370,7 +404,7 @@ function TransactionsTable({
       const resolved = whereSelected(current);
       const value = typeof next === "function" ? next(resolved) : next;
       if (value === resolved) return current;
-      return value && { active: hold(value.active), head: hold(value.head) };
+      return value && holdSelection(value);
     });
   }
 
@@ -383,9 +417,8 @@ function TransactionsTable({
   // took its place, and the edit closing. Adjusted while rendering, as soon
   // as it differs, so nothing is drawn from what was held before.
   if (held !== null) {
-    const next = selection && { active: hold(selection.active), head: hold(selection.head) };
-    if (next === null || !sameHeld(next.active, held.active) || !sameHeld(next.head, held.head))
-      setHeld(next);
+    const next = selection && holdSelection(selection);
+    if (next === null || !sameHeldSelection(next, held)) setHeld(next);
   }
   if (editing !== null && editingAt?.row !== editing.cell.row)
     setEditing(
@@ -630,19 +663,28 @@ function TransactionsTable({
     return editor.parse("", row, { ...context, create: false });
   }
 
-  /** Empties the cells in `area` that can be empty, leaving the rest. */
-  function clearCells(area: Bounds) {
+  /**
+   * Empties the cells in `areas` that can be empty, leaving the rest, as one
+   * change: a cell in several of them, where ranges overlap, is emptied once.
+   */
+  function clearCells(areas: readonly Bounds[]) {
     const changes: TransactionChange[] = [];
-    for (let column = area.left; column <= area.right; column++) {
-      const editor = editorOf(column);
-      if (!editor) continue;
-      for (let index = area.top; index <= area.bottom; index++) {
-        const row = rows[index]!;
-        const cleared = clearedValue(editor, row);
-        if (cleared.ok && !hasPatch(row, cleared.value))
-          changes.push({ id: row.id, field: editor.field, patch: cleared.value });
+    // The cells looked at, each by its place counting along the rows.
+    const seen = new Set<number>();
+    for (const area of areas)
+      for (let column = area.left; column <= area.right; column++) {
+        const editor = editorOf(column);
+        if (!editor) continue;
+        for (let index = area.top; index <= area.bottom; index++) {
+          const place = index * size.columns + column;
+          if (seen.has(place)) continue;
+          seen.add(place);
+          const row = rows[index]!;
+          const cleared = clearedValue(editor, row);
+          if (cleared.ok && !hasPatch(row, cleared.value))
+            changes.push({ id: row.id, field: editor.field, patch: cleared.value });
+        }
       }
-    }
     if (changes.length > 0) onCommit(changes);
   }
 
@@ -696,20 +738,21 @@ function TransactionsTable({
     });
   }
 
-  /** The transactions of the rows `selection` covers. */
+  /** The transactions of the rows `selection`'s ranges cover, top to bottom. */
   function idsCovered(selection: GridSelection) {
     return rowsCovered(selection).map((row) => rows[row]!.id);
   }
 
   /**
-   * The action bar's delete, of every row `selection` covers: an edit is
-   * settled first (see EditHandle). The active cell's column stays active,
-   * on the row that takes the first one's place, or the last there is.
+   * The action bar's delete, of every row `selection`'s ranges cover: an
+   * edit is settled first (see EditHandle). The active cell's column stays
+   * active, on the row that takes the topmost one's place, or the last
+   * there is.
    */
   function deleteSelectedRows(deleteRows: (ids: string[]) => void, selection: GridSelection) {
     editHandleRef.current?.settle();
     deleteRows(idsCovered(selection));
-    setSelection(collapsed({ row: bounds(selection).top, column: selection.active.column }));
+    setSelection(collapsed({ row: rowsCovered(selection)[0]!, column: selection.active.column }));
   }
 
   /**
@@ -733,11 +776,10 @@ function TransactionsTable({
    */
   function startPicking(kind: MarkKind, selection: GridSelection) {
     editHandleRef.current?.settle();
-    const { top, bottom } = bounds(selection);
     setPicking({
       kind,
-      marked: rows.slice(top, bottom + 1).map(({ id }) => id),
-      from: { active: hold(selection.active), head: hold(selection.head) },
+      marked: idsCovered(selection),
+      from: holdSelection(selection),
       since: lastUndoOrRedo,
     });
     setSelection(null);
@@ -758,9 +800,14 @@ function TransactionsTable({
    */
   function cancelPicking({ from }: Picking) {
     setPicking(null);
-    const active = whereHeld(from.active);
-    const head = whereHeld(from.head);
-    if (active && head) select({ active, head }, active);
+    const cells = [
+      from.active,
+      from.head,
+      ...from.earlier.flatMap((range) => [range.from, range.to]),
+    ];
+    if (!cells.every((cell) => whereHeld(cell) !== null)) return;
+    const selected = whereSelected(from)!;
+    select(selected, selected.active);
   }
 
   /**
@@ -803,15 +850,14 @@ function TransactionsTable({
     const { canUndo, canRedo } = historyAvailable(editModified, history);
     // While picking, rows can't be added or deleted, nor others marked.
     const usable = picking === null ? selection : null;
-    const oneRow = usable && bounds(usable).top === bounds(usable).bottom ? usable : null;
+    // The rows its ranges cover, however many ranges.
+    const covered = usable ? rowsCovered(usable) : [];
+    const oneRow = covered.length === 1 ? usable : null;
     // Rows all marked as one already are unmarked, rather than marked again.
-    const unmarking = (kind: MarkKind) => {
-      if (usable === null) return null;
-      const { top, bottom } = bounds(usable);
-      return rows.slice(top, bottom + 1).every((row) => isMarked(row, kind))
+    const unmarking = (kind: MarkKind) =>
+      usable !== null && covered.every((row) => isMarked(rows[row]!, kind))
         ? () => unmarkSelectedRows(unmark, kind, usable)
         : null;
-    };
     return {
       undo: canUndo ? () => undoOrRedo("undo") : null,
       redo: canRedo ? () => undoOrRedo("redo") : null,
@@ -957,12 +1003,13 @@ function TransactionsTable({
       setSelection(collapsed(active));
     } else if (event.key === "Backspace" || event.key === "Delete") {
       event.preventDefault();
-      if (isRange(selection)) clearCells(bounds(selection));
+      // Every range's cells, in one change.
+      if (isRange(selection)) clearCells(areas(selection));
       else if (!editor) return;
       // Delete clears a cell that can be empty. Otherwise it, and Backspace
       // always, start an edit of empty text.
       else if (event.key === "Delete" && clearedValue(editor, rows[active.row]!).ok)
-        clearCells(bounds(selection));
+        clearCells(areas(selection));
       else {
         reveal(active);
         startEditing(active, { text: "", start: caretIn("text", 0) });
@@ -996,13 +1043,12 @@ function TransactionsTable({
       current.ranging = current.rows
         ? pointed.row !== current.origin.row
         : !samePosition(cell, current.origin);
+      // The range from the origin, with the earlier ones the press kept.
       setSelection((selected) => {
-        const next = { active: current.origin, head: cell };
-        return selected &&
-          samePosition(selected.active, next.active) &&
-          samePosition(selected.head, next.head)
+        if (selected === null) return ranging(current.origin, cell);
+        return samePosition(selected.active, current.origin) && samePosition(selected.head, cell)
           ? selected
-          : next;
+          : { ...selected, active: current.origin, head: cell };
       });
       const input = inputRef.current;
       if (!current.ranging && current.textAnchor !== null && input)
@@ -1037,7 +1083,13 @@ function TransactionsTable({
     activateHeader(header);
   }
 
-  /** `at` is where in the cell's edit text it was pressed (see EditableCell). */
+  /**
+   * A press on a cell. With Shift, it extends the active cell's range to
+   * it; with Ctrl (or Cmd), it starts a new range there, keeping those
+   * selected, whether the cell is in one or not. Dragging on selects up to
+   * the cell the pointer is over. `at` is where in the cell's edit text it
+   * was pressed (see EditableCell).
+   */
   function handlePress(cell: CellPosition, event: MouseEvent, at: number | null) {
     const point: Point = { x: event.clientX, y: event.clientY };
     const input = inputRef.current;
@@ -1052,7 +1104,7 @@ function TransactionsTable({
     if (event.shiftKey && selection && !isEditing) {
       // Extends the range from the active cell, ending any edit.
       focusGrid();
-      setSelection({ active: selection.active, head: cell });
+      setSelection(extendTo(selection, cell));
       dragRef.current = {
         origin: selection.active,
         rows: false,
@@ -1072,6 +1124,13 @@ function TransactionsTable({
         selectBetween(input, textAnchor, offset);
       }
       dragRef.current = { origin: cell, rows: false, textAnchor, ranging: false };
+    } else if (addsRange(event) && selection) {
+      // Never edits. Moving focus here first ends any edit, submitting it.
+      focusGrid();
+      // The one cell selected is already all a range of it would be.
+      if (isRange(selection) || !samePosition(selection.active, cell))
+        setSelection(adding(selection, cell));
+      dragRef.current = { origin: cell, rows: false, textAnchor: null, ranging: false };
     } else {
       // A press makes the cell active; a press on the active cell edits it
       // (so a double-click edits). The active cell of a range is only left
@@ -1093,8 +1152,9 @@ function TransactionsTable({
 
   /**
    * A press on a row's number selects the row, its first cell active; with
-   * Shift, the rows from the active cell's to it. Dragging on selects the
-   * rows up to the one the pointer is over. While picking, it picks the row.
+   * Shift, the rows from the active cell's to it; with Ctrl (or Cmd), the
+   * row as well as the ranges selected. Dragging on selects the rows up to
+   * the one the pointer is over. While picking, it picks the row.
    */
   function handleRowPress(row: number, event: MouseEvent) {
     if (event.button !== 0) return;
@@ -1108,25 +1168,37 @@ function TransactionsTable({
     }
     const from = event.shiftKey && selection ? selection.active.row : row;
     const origin = { row: from, column: 0 };
-    setSelection({ active: origin, head: { row, column: size.columns - 1 } });
+    const head = { row, column: size.columns - 1 };
+    // Shift keeps the earlier ranges, as it does on a cell.
+    if (event.shiftKey && selection) setSelection({ ...selection, active: origin, head });
+    else if (addsRange(event) && selection) setSelection(extendTo(adding(selection, origin), head));
+    else setSelection(ranging(origin, head));
     dragRef.current = { origin, rows: true, textAnchor: null, ranging: row !== from };
     drag({ x: event.clientX, y: event.clientY });
   }
 
   // The row picked shows as the whole row selected, with no cell active in
   // it, and its number as its cells (see RangeOutline).
-  const area =
+  const shown: readonly Bounds[] =
     pickedRow !== null
-      ? { top: pickedRow, bottom: pickedRow, left: 0, right: size.columns - 1 }
-      : selection && bounds(selection);
+      ? [{ top: pickedRow, bottom: pickedRow, left: 0, right: size.columns - 1 }]
+      : selection
+        ? areas(selection)
+        : [];
   const ranged = pickedRow !== null || (selection !== null && isRange(selection));
+  // Each range has its outline, but the active cell's of just that cell,
+  // which has the cell's own.
+  const outlined =
+    pickedRow === null && selection && samePosition(selection.active, selection.head)
+      ? shown.slice(0, -1)
+      : shown;
   // The rows being marked are tinted yellow, apart from the selection's lime.
   const marked = new Set(picking?.marked);
   // The selected cells' rows and columns: their numbers and headers are
   // tinted, as the active cell's row is (see EditableCell).
-  const rowSelected = (row: number) => area !== null && row >= area.top && row <= area.bottom;
+  const rowSelected = (row: number) => shown.some((area) => row >= area.top && row <= area.bottom);
   const columnSelected = (column: number) =>
-    area !== null && column >= area.left && column <= area.right;
+    shown.some((area) => column >= area.left && column <= area.right);
   const tint = "bg-focus/8";
   // As a range's cells are (see EditableCell).
   const pickedTint = "bg-focus/15";
@@ -1258,7 +1330,7 @@ function TransactionsTable({
                   const meta = leafColumn.columnDef.meta!;
                   const editor = meta.editor;
                   const position = { row: item.index, column };
-                  const selected = area !== null && contains(area, position);
+                  const selected = shown.some((area) => contains(area, position));
                   const edited = editingAt && samePosition(editingAt, position) ? editing : null;
                   const editText = editor?.editText(row);
                   const display = meta.display(row);
@@ -1312,9 +1384,16 @@ function TransactionsTable({
               </TableRow>
             );
           })}
-          {area && ranged && (
-            <RangeOutline area={area} template={template} picked={pickedRow !== null} />
-          )}
+          {ranged &&
+            outlined.map((area, index) => (
+              // Ranges are only ever added, so a range keeps its place among them.
+              <RangeOutline
+                key={index}
+                area={area}
+                template={template}
+                picked={pickedRow !== null}
+              />
+            ))}
         </div>
       </TableFrame>
       {/* After the grid, so it's after it from the keyboard too. */}
@@ -1356,6 +1435,11 @@ function RangeOutline({
       />
     </div>
   );
+}
+
+/** Whether a press adds a range to those selected: with Ctrl, or Cmd on a Mac. */
+function addsRange(event: MouseEvent) {
+  return event.ctrlKey || event.metaKey;
 }
 
 /**

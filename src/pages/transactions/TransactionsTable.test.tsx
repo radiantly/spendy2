@@ -197,6 +197,12 @@ const backgroundOf = (element: Element) => getComputedStyle(element).backgroundC
 /** The outline the grid draws around a range of cells. */
 const rangeOutline = () =>
   document.querySelector('[role="rowgroup"] + [role="rowgroup"] > [aria-hidden] > *');
+/** Every range's outline, where several are selected. */
+const rangeOutlines = () => [
+  ...document.querySelectorAll('[role="rowgroup"] + [role="rowgroup"] > [aria-hidden] > *'),
+];
+/** Presses a cell with Ctrl held, which adds a range to those selected. */
+const ctrlClick = (cell: Locator) => userEvent.click(cell, { modifiers: ["Control"] });
 /** Presses a disabled button, as a person still can: Playwright won't, unless forced. */
 const pressDisabled = (button: Locator) => userEvent.click(button, { force: true });
 
@@ -421,6 +427,44 @@ describe("TransactionsTable", () => {
       ]);
       await expect.element(input()).not.toBeInTheDocument();
       expect(selectedCells()).toEqual(cellsOf("Shop 2"));
+    });
+
+    it("adds a row to what's selected with Ctrl, its first cell active", async () => {
+      await activate("Shop 1", COUNTERPARTY);
+
+      await ctrlClick(page.elementLocator(numberFor("Shop 3")));
+
+      expect(selectedCells()).toEqual([
+        cellOf("Shop 1", COUNTERPARTY).element(),
+        ...cellsOf("Shop 3"),
+      ]);
+      expect(activeCell()).toBe(cellOf("Shop 3", DATE).element());
+    });
+
+    it("adds the rows a drag from a number passes with Ctrl", async () => {
+      await renderTable();
+      await userEvent.click(page.elementLocator(numberFor("Corner Market")));
+
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(numberFor("Shop 2")));
+      await mouse.move(pointIn(numberFor("Shop 3")));
+      await mouse.up(pointIn(numberFor("Shop 3")));
+      await userEvent.keyboard("{/Control}");
+
+      expect(selectedCells()).toEqual(cellsOf("Corner Market", "Shop 2", "Shop 3"));
+      expect(activeCell()).toBe(cellOf("Shop 2", DATE).element());
+    });
+
+    it("keeps the other ranges when Shift extends to a row", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      await userEvent.click(page.elementLocator(numberFor("Shop 3")), { modifiers: ["Shift"] });
+
+      expect(selectedCells()).toEqual([
+        cellOf("Corner Market", COUNTERPARTY).element(),
+        ...cellsOf("Shop 2", "Shop 3"),
+      ]);
     });
 
     // As for any range: the transaction itself stays.
@@ -2510,6 +2554,21 @@ describe("TransactionsTable", () => {
       expect(onDelete.mock.calls).toEqual([[["t1", "t2", "t3"]]]);
     });
 
+    it("asks to delete the rows of every range, top to bottom, each once", async () => {
+      await render(withBar());
+      await makeActive("Shop 5", CATEGORY);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      await ctrlClick(cellOf("Shop 2", DATE));
+      // A row already covered.
+      await ctrlClick(cellOf("Shop 6", REMARKS));
+
+      await userEvent.click(deleteButton());
+
+      expect(onDelete.mock.calls).toEqual([[["t2", "t5", "t6"]]]);
+      // The topmost's place, in the active cell's column.
+      expect(selectedCells()).toEqual([cellOf("Shop 2", REMARKS).element()]);
+    });
+
     it("is disabled while no cell is active", async () => {
       await render(withBar());
       await expect.element(deleteButton()).toHaveAttribute("aria-disabled", "true");
@@ -2911,6 +2970,39 @@ describe("TransactionsTable", () => {
       await expect.element(cancelButton("transfer")).not.toBeInTheDocument();
     });
 
+    it("starts marking a transfer from several ranges only while they're in one row", async () => {
+      await render(withBar());
+      await makeActive("Shop 3", CATEGORY);
+      await ctrlClick(cellOf("Shop 3", REMARKS));
+      await expect.element(transferButton()).not.toHaveAttribute("aria-disabled");
+
+      await ctrlClick(cellOf("Shop 5", REMARKS));
+
+      await expect.element(transferButton()).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("marks the rows of every range, and goes back to the ranges on Cancel", async () => {
+      await render(withBar());
+      await makeActive("Shop 5", CATEGORY);
+      await ctrlClick(cellOf("Shop 2", DATE));
+      const selected = selectedCells();
+      await userEvent.click(duplicateButton());
+      expect([rowOf("Shop 2"), rowOf("Shop 3"), rowOf("Shop 5")].map(backgroundOf)).toEqual([
+        markedTint(),
+        expect.not.stringMatching(markedTint()),
+        markedTint(),
+      ]);
+
+      await userEvent.click(cancelButton("duplicate"));
+      expect(selectedCells()).toEqual(selected);
+      expect(activeCell()).toBe(cellOf("Shop 2", DATE).element());
+
+      await userEvent.click(duplicateButton());
+      await userEvent.click(cellOf("Shop 7", DATE));
+      await userEvent.click(button("Mark as duplicate of row 8"));
+      expect(marked).toEqual([{ kind: "duplicate", marked: ["t2", "t5"], picked: "t7" }]);
+    });
+
     it("says what confirming a transfer marks, then against which row", async () => {
       await startMarking("transfer");
       await expect.element(cancelButton("transfer")).toBeInTheDocument();
@@ -3004,6 +3096,19 @@ describe("TransactionsTable", () => {
 
         await expect.element(cancelButton("duplicate")).toBeInTheDocument();
         expect(unmark).not.toHaveBeenCalled();
+      });
+
+      it("unmarks the rows of every range, while all of them are marked", async () => {
+        await render(withBar(withMarks()));
+        await makeActive("Shop 3", CATEGORY);
+        await ctrlClick(cellOf("Shop 2", DATE));
+
+        await userEvent.click(unmarkButton("duplicate"));
+
+        expect(unmark.mock.calls).toEqual([["duplicate", ["t2", "t3"]]]);
+        // Corner Market isn't a duplicate.
+        await ctrlClick(cellOf("Corner Market", DATE));
+        await expect.element(unmarkButton("duplicate")).not.toBeInTheDocument();
       });
 
       it("unmarks several transfers, though it marks one at a time", async () => {
@@ -3723,6 +3828,201 @@ describe("TransactionsTable", () => {
       await userEvent.dblClick(cellOf("Corner Market", COUNTERPARTY));
 
       expect(getComputedStyle(input().element()).cursor).toBe("text");
+    });
+  });
+
+  describe("selecting several ranges", () => {
+    const cells = (...at: [string, number][]) =>
+      at.map(([text, column]) => cellOf(text, column).element());
+
+    it("adds a cell with Ctrl+click, the active cell there, keeping what's selected", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      expect(selectedCells()).toEqual(cells(["Corner Market", COUNTERPARTY], ["Shop 2", CATEGORY]));
+      expect(activeCell()).toBe(cellOf("Shop 2", CATEGORY).element());
+      await expect.element(grid()).toHaveFocus();
+      expect(input().query()).toBeNull();
+    });
+
+    it("adds a range with a drag while Ctrl is held", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(cellOf("Shop 2", CATEGORY).element()));
+      await mouse.move(pointIn(cellOf("Shop 3", AMOUNT).element()));
+      await mouse.up(pointIn(cellOf("Shop 3", AMOUNT).element()));
+      await userEvent.keyboard("{/Control}");
+
+      expect(selectedCells()).toEqual(
+        cells(
+          ["Corner Market", COUNTERPARTY],
+          ["Shop 2", CATEGORY],
+          ["Shop 2", AMOUNT],
+          ["Shop 3", CATEGORY],
+          ["Shop 3", AMOUNT],
+        ),
+      );
+      expect(activeCell()).toBe(cellOf("Shop 2", CATEGORY).element());
+    });
+
+    it("keeps every range as it is when a selected cell is pressed with Ctrl, active there", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+      await ctrlClick(cellOf("Shop 3", REMARKS));
+      const selected = selectedCells();
+      expect(selected).toHaveLength(5);
+
+      await ctrlClick(cellOf("Shop 1", CATEGORY));
+
+      expect(selectedCells()).toEqual(selected);
+      expect(activeCell()).toBe(cellOf("Shop 1", CATEGORY).element());
+    });
+
+    it("leaves the one cell selected as it is when it's pressed with Ctrl, without editing it", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+
+      await ctrlClick(cellOf("Corner Market", COUNTERPARTY));
+
+      expect(selectedCells()).toEqual(cells(["Corner Market", COUNTERPARTY]));
+      expect(input().query()).toBeNull();
+      expect(rangeOutlines()).toEqual([]);
+      // Still the one cell: a press on it edits it.
+      await userEvent.click(cellOf("Corner Market", COUNTERPARTY));
+      await expect.element(input()).toHaveFocus();
+    });
+
+    it("selects just the cell pressed with Ctrl while none is active", async () => {
+      await renderTable();
+
+      await ctrlClick(cellOf("Shop 1", COUNTERPARTY));
+
+      expect(selectedCells()).toEqual(cells(["Shop 1", COUNTERPARTY]));
+    });
+
+    it("extends the range added last with Shift, by a press or the arrows, keeping the others", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      await userEvent.click(cellOf("Shop 3", CATEGORY), { modifiers: ["Shift"] });
+      await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+
+      expect(selectedCells()).toEqual(
+        cells(
+          ["Corner Market", COUNTERPARTY],
+          ["Shop 2", CATEGORY],
+          ["Shop 2", AMOUNT],
+          ["Shop 3", CATEGORY],
+          ["Shop 3", AMOUNT],
+        ),
+      );
+      expect(activeCell()).toBe(cellOf("Shop 2", CATEGORY).element());
+    });
+
+    it.each([
+      ["a press", () => userEvent.click(cellOf("Shop 4", DATE)), ["Shop 4", DATE]],
+      ["an arrow", () => userEvent.keyboard("{ArrowDown}"), ["Shop 3", CATEGORY]],
+      ["Tab", () => userEvent.keyboard("{Tab}"), ["Shop 2", AMOUNT]],
+      ["Escape", () => userEvent.keyboard("{Escape}"), ["Shop 2", CATEGORY]],
+    ] as const)("goes back to one cell with %s", async (_, act, [text, column]) => {
+      await activate("Corner Market", COUNTERPARTY);
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      await act();
+
+      expect(selectedCells()).toEqual(cells([text, column]));
+      expect(activeCell()).toBe(cellOf(text, column).element());
+      expect(rangeOutlines()).toEqual([]);
+    });
+
+    it("edits the active cell with Enter, dropping the other ranges", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+      await ctrlClick(cellOf("Shop 2", COUNTERPARTY));
+      const cell = cellOf("Shop 2", COUNTERPARTY).element();
+
+      await userEvent.keyboard("{Enter}");
+
+      await expect.element(input()).toHaveValue("Shop 2");
+      expect(selectedCells()).toEqual([cell]);
+    });
+
+    it("empties every range's cells with Delete in one change, a cell in two ranges once", async () => {
+      await activate("Corner Market", CATEGORY);
+      await ctrlClick(cellOf("Corner Market", AMOUNT));
+      // Over the first range again.
+      await ctrlClick(cellOf("Corner Market", CATEGORY));
+
+      await userEvent.keyboard("{Delete}");
+
+      expect(onCommit.mock.calls).toEqual([
+        [
+          [
+            { id: "t0", field: "category", patch: { category: null } },
+            { id: "t0", field: "amount", patch: usd(0) },
+          ],
+        ],
+      ]);
+      expect(selectedCells()).toHaveLength(2);
+    });
+
+    it("saves an edit when another cell is pressed with Ctrl, both cells selected", async () => {
+      await renderTable();
+      await editAtCharacter(page.getByText("Corner Market"), 0);
+      await input().fill("Corner Shop");
+      const edited = activeCell();
+
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      expect(onCommit).toHaveBeenCalledWith([
+        { id: "t0", field: "counterparty", patch: { counterparty: "Corner Shop" } },
+      ]);
+      await expect.element(input()).not.toBeInTheDocument();
+      expect(selectedCells()).toEqual([edited, cellOf("Shop 2", CATEGORY).element()]);
+    });
+
+    it("outlines each range, but the active cell's of one cell, which has its own", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      await ctrlClick(cellOf("Shop 3", REMARKS));
+      expect(rangeOutlines()).toHaveLength(1);
+      expect(getComputedStyle(activeCell()!).outlineStyle).toBe("solid");
+
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+      expect(rangeOutlines()).toHaveLength(2);
+      const outline = rangeOutlines()[1]!.getBoundingClientRect();
+      const first = cellOf("Shop 3", REMARKS).element().getBoundingClientRect();
+      const last = cellOf("Shop 4", REMARKS).element().getBoundingClientRect();
+      expect([outline.left, outline.top, outline.right, outline.bottom]).toEqual(
+        [first.left, first.top, last.right, last.bottom].map((edge) => expect.closeTo(edge, 2)),
+      );
+    });
+
+    it("tints every range's cells but the active one, and their rows' numbers", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      const ranged = backgroundOfClass("bg-focus/15");
+      expect(backgroundOf(cellOf("Corner Market", COUNTERPARTY).element())).toBe(ranged);
+      expect(backgroundOf(cellOf("Shop 2", CATEGORY).element())).not.toBe(ranged);
+      const numbered = backgroundOf(numberFor("Shop 2"));
+      expect(backgroundOf(numberFor("Corner Market"))).toBe(numbered);
+      // Between the two ranges.
+      expect(backgroundOf(numberFor("Shop 1"))).not.toBe(numbered);
+    });
+
+    it("keeps the earlier ranges on their rows when the rows move", async () => {
+      const screen = await renderTable();
+      await makeActive("Corner Market", COUNTERPARTY);
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      // Few enough that they're all still drawn.
+      await screen.rerender(table(CATEGORIES, rows.slice(0, 5).toReversed()));
+
+      expect(selectedCells()).toEqual(cells(["Shop 2", CATEGORY], ["Corner Market", COUNTERPARTY]));
+      expect(activeCell()).toBe(cellOf("Shop 2", CATEGORY).element());
     });
   });
 

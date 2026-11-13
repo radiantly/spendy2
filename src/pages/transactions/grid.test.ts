@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  adding,
+  areas,
   bounds,
   cellAtPoint,
   clampSelection,
   collapsed,
   contains,
   covering,
+  covers,
   extend,
+  extendTo,
   isRange,
   move,
+  ranging,
   rowsCovered,
   tab,
   target,
@@ -37,9 +42,7 @@ describe("move", () => {
   });
 
   it("drops a range, moving from the active cell rather than the head", () => {
-    expect(move({ active: at(2, 1), head: at(5, 3) }, step("down"), SIZE)).toEqual(
-      collapsed(at(3, 1)),
-    );
+    expect(move(ranging(at(2, 1), at(5, 3)), step("down"), SIZE)).toEqual(collapsed(at(3, 1)));
   });
 });
 
@@ -88,21 +91,18 @@ describe("tab", () => {
   });
 
   it("drops a range, moving from the active cell", () => {
-    expect(tab({ active: at(2, 1), head: at(5, 3) }, false, SIZE)).toEqual(collapsed(at(2, 2)));
+    expect(tab(ranging(at(2, 1), at(5, 3)), false, SIZE)).toEqual(collapsed(at(2, 2)));
   });
 });
 
 describe("clampSelection", () => {
   it("keeps a selection that fits", () => {
-    const selection = { active: at(2, 1), head: at(5, 3) };
+    const selection = ranging(at(2, 1), at(5, 3));
     expect(clampSelection(selection, SIZE)).toBe(selection);
   });
 
   it("moves cells past the last row or column onto it", () => {
-    expect(clampSelection({ active: at(12, 1), head: at(3, 6) }, SIZE)).toEqual({
-      active: at(9, 1),
-      head: at(3, 3),
-    });
+    expect(clampSelection(ranging(at(12, 1), at(3, 6)), SIZE)).toEqual(ranging(at(9, 1), at(3, 3)));
   });
 
   it("selects nothing in a grid without cells", () => {
@@ -113,8 +113,8 @@ describe("clampSelection", () => {
 describe("extend", () => {
   it("moves the head and keeps the active cell", () => {
     const once = extend(collapsed(at(2, 1)), step("down"), SIZE);
-    expect(once).toEqual({ active: at(2, 1), head: at(3, 1) });
-    expect(extend(once, step("right"), SIZE)).toEqual({ active: at(2, 1), head: at(3, 2) });
+    expect(once).toEqual(ranging(at(2, 1), at(3, 1)));
+    expect(extend(once, step("right"), SIZE)).toEqual(ranging(at(2, 1), at(3, 2)));
   });
 
   it("can shrink back to the active cell", () => {
@@ -130,23 +130,102 @@ describe("extend", () => {
 describe("bounds", () => {
   it("covers the cells between the active cell and the head, whichever way round", () => {
     const expected = { top: 1, bottom: 4, left: 0, right: 2 };
-    expect(bounds({ active: at(1, 0), head: at(4, 2) })).toEqual(expected);
-    expect(bounds({ active: at(4, 2), head: at(1, 0) })).toEqual(expected);
-    expect(bounds({ active: at(1, 2), head: at(4, 0) })).toEqual(expected);
+    expect(bounds(ranging(at(1, 0), at(4, 2)))).toEqual(expected);
+    expect(bounds(ranging(at(4, 2), at(1, 0)))).toEqual(expected);
+    expect(bounds(ranging(at(1, 2), at(4, 0)))).toEqual(expected);
   });
 
   it("gives the rows a selection covers, top to bottom, whichever way round", () => {
-    expect(rowsCovered({ active: at(4, 2), head: at(2, 0) })).toEqual([2, 3, 4]);
+    expect(rowsCovered(ranging(at(4, 2), at(2, 0)))).toEqual([2, 3, 4]);
     expect(rowsCovered(collapsed(at(3, 1)))).toEqual([3]);
   });
 
   it("knows which cells it contains", () => {
-    const area = bounds({ active: at(1, 0), head: at(4, 2) });
+    const area = bounds(ranging(at(1, 0), at(4, 2)));
 
     expect(contains(area, at(1, 0))).toBe(true);
     expect(contains(area, at(4, 2))).toBe(true);
     expect(contains(area, at(5, 2))).toBe(false);
     expect(contains(area, at(2, 3))).toBe(false);
+  });
+});
+
+describe("several ranges", () => {
+  /** Rows 1 to 2 of columns 0 to 1, then row 5's column 3 added, the active cell there. */
+  const two = () => adding(ranging(at(1, 0), at(2, 1)), at(5, 3));
+
+  it("adds a range of one cell, the active cell there, keeping the range it was in", () => {
+    expect(two()).toEqual({
+      active: at(5, 3),
+      head: at(5, 3),
+      earlier: [{ from: at(1, 0), to: at(2, 1) }],
+    });
+  });
+
+  it("keeps the ranges in the order they were added", () => {
+    expect(adding(two(), at(8, 2)).earlier).toEqual([
+      { from: at(1, 0), to: at(2, 1) },
+      { from: at(5, 3), to: at(5, 3) },
+    ]);
+  });
+
+  it("is a range though the active cell's is one cell", () => {
+    expect(isRange(two())).toBe(true);
+    expect(isRange(adding(collapsed(at(1, 0)), at(1, 0)))).toBe(true);
+  });
+
+  it("extends the active cell's range, keeping the earlier ones", () => {
+    const extended = extend(two(), step("up"), SIZE);
+
+    expect(extended).toEqual({ ...two(), head: at(4, 3) });
+    expect(extendTo(two(), at(7, 2))).toEqual({ ...two(), head: at(7, 2) });
+  });
+
+  it("drops every range when the active cell moves, or with Tab", () => {
+    expect(move(two(), step("left"), SIZE)).toEqual(collapsed(at(5, 2)));
+    expect(tab(two(), false, SIZE)).toEqual(collapsed(at(6, 0)));
+  });
+
+  it("gives each range's cells, the active cell's last, which `bounds` is of alone", () => {
+    const extended = extendTo(two(), at(6, 2));
+
+    expect(areas(extended)).toEqual([
+      { top: 1, bottom: 2, left: 0, right: 1 },
+      { top: 5, bottom: 6, left: 2, right: 3 },
+    ]);
+    expect(bounds(extended)).toEqual({ top: 5, bottom: 6, left: 2, right: 3 });
+    expect(areas(collapsed(at(3, 1)))).toEqual([{ top: 3, bottom: 3, left: 1, right: 1 }]);
+  });
+
+  it("covers the cells of any of its ranges, not those between them", () => {
+    expect(covers(two(), at(2, 1))).toBe(true);
+    expect(covers(two(), at(5, 3))).toBe(true);
+    expect(covers(two(), at(3, 1))).toBe(false);
+    expect(covers(two(), at(5, 0))).toBe(false);
+  });
+
+  it("gives the rows its ranges cover top to bottom, each once though ranges overlap", () => {
+    // Added below, then above, then over rows already covered.
+    const selection = adding(adding(two(), at(0, 2)), at(2, 3));
+
+    expect(rowsCovered(extendTo(selection, at(1, 3)))).toEqual([0, 1, 2, 5]);
+  });
+
+  it("moves the earlier ranges' cells past the grid's edges onto them too", () => {
+    const selection = adding(ranging(at(8, 0), at(12, 6)), at(11, 1));
+
+    expect(clampSelection(selection, SIZE)).toEqual({
+      active: at(9, 1),
+      head: at(9, 1),
+      earlier: [{ from: at(8, 0), to: at(9, 3) }],
+    });
+    expect(clampSelection(two(), SIZE)).toEqual(two());
+  });
+
+  it("keeps a selection whose ranges all fit as it is", () => {
+    const selection = two();
+
+    expect(clampSelection(selection, SIZE)).toBe(selection);
   });
 });
 
@@ -160,16 +239,13 @@ describe("covering", () => {
   });
 
   it("spans the cells, active at the top left, in any order", () => {
-    expect(covering([at(4, 1), at(2, 3), at(5, 2)])).toEqual({
-      active: at(2, 1),
-      head: at(5, 3),
-    });
+    expect(covering([at(4, 1), at(2, 3), at(5, 2)])).toEqual(ranging(at(2, 1), at(5, 3)));
   });
 
   it("handles more cells than a function takes arguments", () => {
     const cells = Array.from({ length: 500_000 }, (_, row) => at(row, row % 3));
 
-    expect(covering(cells)).toEqual({ active: at(0, 0), head: at(499_999, 2) });
+    expect(covering(cells)).toEqual(ranging(at(0, 0), at(499_999, 2)));
   });
 });
 

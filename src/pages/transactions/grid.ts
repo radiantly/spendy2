@@ -3,11 +3,22 @@
  * cell, the head. Keys on their own move the active cell; with Shift, and
  * dragging, they move the head, so the active cell stays where the range
  * started.
+ *
+ * It can have ranges apart from that one: those selected earlier, kept as
+ * they were while another was added (see `adding`). They can overlap.
  */
 
 export type CellPosition = { row: number; column: number };
 
-export type GridSelection = { active: CellPosition; head: CellPosition };
+/** A rectangle of cells, by two opposite corners, whichever they are. */
+export type CellRange = { from: CellPosition; to: CellPosition };
+
+export type GridSelection = {
+  active: CellPosition;
+  head: CellPosition;
+  /** The ranges selected before the active cell's, oldest first. */
+  earlier: readonly CellRange[];
+};
 
 export type GridSize = { rows: number; columns: number };
 
@@ -37,13 +48,33 @@ export function samePosition(a: CellPosition, b: CellPosition) {
   return a.row === b.row && a.column === b.column;
 }
 
+const NO_RANGES: readonly CellRange[] = [];
+
 /** Just `cell`, with no range. */
 export function collapsed(cell: CellPosition): GridSelection {
-  return { active: cell, head: cell };
+  return ranging(cell, cell);
 }
 
+/** The one range from `active` to `head`. */
+export function ranging(active: CellPosition, head: CellPosition): GridSelection {
+  return { active, head, earlier: NO_RANGES };
+}
+
+/**
+ * `selection`'s ranges, with a new one of just `cell`: the active cell is
+ * there now, and the range it was in is kept among the earlier ones.
+ */
+export function adding(selection: GridSelection, cell: CellPosition): GridSelection {
+  return {
+    active: cell,
+    head: cell,
+    earlier: [...selection.earlier, { from: selection.active, to: selection.head }],
+  };
+}
+
+/** Whether `selection` is more than its active cell: a range from it, or other ranges. */
 export function isRange(selection: GridSelection) {
-  return !samePosition(selection.active, selection.head);
+  return !samePosition(selection.active, selection.head) || selection.earlier.length > 0;
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -63,11 +94,21 @@ export function clampPosition(cell: CellPosition, size: GridSize): CellPosition 
  */
 export function clampSelection(selection: GridSelection, size: GridSize): GridSelection | null {
   if (size.rows === 0 || size.columns === 0) return null;
-  const active = clampPosition(selection.active, size);
-  const head = clampPosition(selection.head, size);
-  return samePosition(active, selection.active) && samePosition(head, selection.head)
-    ? selection
-    : { active, head };
+  const fits = (cell: CellPosition) => samePosition(cell, clampPosition(cell, size));
+  if (
+    fits(selection.active) &&
+    fits(selection.head) &&
+    selection.earlier.every(({ from, to }) => fits(from) && fits(to))
+  )
+    return selection;
+  return {
+    active: clampPosition(selection.active, size),
+    head: clampPosition(selection.head, size),
+    earlier: selection.earlier.map(({ from, to }) => ({
+      from: clampPosition(from, size),
+      to: clampPosition(to, size),
+    })),
+  };
 }
 
 /** Where `motion` goes from `cell`. Stops at the edges. */
@@ -101,18 +142,23 @@ export function target(cell: CellPosition, motion: Motion, size: GridSize): Cell
   }
 }
 
-/** Moves the active cell, dropping any range. */
+/** Moves the active cell, dropping every range. */
 export function move(selection: GridSelection, motion: Motion, size: GridSize) {
   return collapsed(target(selection.active, motion, size));
 }
 
-/** Moves the range's head, keeping the active cell. */
-export function extend(selection: GridSelection, motion: Motion, size: GridSize) {
-  return { active: selection.active, head: target(selection.head, motion, size) };
+/** Moves the head of the active cell's range, keeping the active cell and the earlier ranges. */
+export function extend(selection: GridSelection, motion: Motion, size: GridSize): GridSelection {
+  return extendTo(selection, target(selection.head, motion, size));
+}
+
+/** The active cell's range up to `head`, with the earlier ranges kept. */
+export function extendTo(selection: GridSelection, head: CellPosition): GridSelection {
+  return { ...selection, head };
 }
 
 /**
- * Where Tab moves the active cell, dropping any range: to the next cell,
+ * Where Tab moves the active cell, dropping every range: to the next cell,
  * or from the end of a row to the start of the next one. Shift+Tab goes
  * back the same way. Stops at the grid's first and last cell.
  */
@@ -122,19 +168,36 @@ export function tab(selection: GridSelection, backward: boolean, size: GridSize)
   return collapsed({ row: Math.floor(next / size.columns), column: next % size.columns });
 }
 
-export function bounds({ active, head }: GridSelection): Bounds {
+function boundsOf({ from, to }: CellRange): Bounds {
   return {
-    top: Math.min(active.row, head.row),
-    bottom: Math.max(active.row, head.row),
-    left: Math.min(active.column, head.column),
-    right: Math.max(active.column, head.column),
+    top: Math.min(from.row, to.row),
+    bottom: Math.max(from.row, to.row),
+    left: Math.min(from.column, to.column),
+    right: Math.max(from.column, to.column),
   };
 }
 
-/** The indexes of the rows `selection` covers, top to bottom. */
+/** The cells of the active cell's range, apart from the earlier ones (see `areas`). */
+export function bounds({ active, head }: GridSelection): Bounds {
+  return boundsOf({ from: active, to: head });
+}
+
+/** The cells of each of `selection`'s ranges: the earlier ones, then the active cell's. */
+export function areas(selection: GridSelection): Bounds[] {
+  return [...selection.earlier.map(boundsOf), bounds(selection)];
+}
+
+/** Whether `cell` is in one of `selection`'s ranges. */
+export function covers(selection: GridSelection, cell: CellPosition) {
+  return areas(selection).some((area) => contains(area, cell));
+}
+
+/** The indexes of the rows `selection`'s ranges cover, each once, top to bottom. */
 export function rowsCovered(selection: GridSelection): number[] {
-  const { top, bottom } = bounds(selection);
-  return Array.from({ length: bottom - top + 1 }, (_, index) => top + index);
+  const rows = new Set<number>();
+  for (const { top, bottom } of areas(selection))
+    for (let row = top; row <= bottom; row++) rows.add(row);
+  return [...rows].sort((a, b) => a - b);
 }
 
 /** The smallest selection covering every one of `cells`, active at its top left. */
@@ -149,10 +212,7 @@ export function covering(cells: readonly CellPosition[]): GridSelection | null {
     area.left = Math.min(area.left, column);
     area.right = Math.max(area.right, column);
   }
-  return {
-    active: { row: area.top, column: area.left },
-    head: { row: area.bottom, column: area.right },
-  };
+  return ranging({ row: area.top, column: area.left }, { row: area.bottom, column: area.right });
 }
 
 export function contains(area: Bounds, cell: CellPosition) {
