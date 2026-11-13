@@ -818,6 +818,37 @@ describe("the table menu", () => {
     expect(view.showDuplicates).toBe(false);
   });
 
+  it("hides transfers until they're checked, under the duplicates", async () => {
+    await renderTable();
+    await open("Table options");
+    await expect.element(checkbox("Show transfers")).not.toBeChecked();
+    expect(
+      menu("Table options")
+        .getByRole("checkbox")
+        .elements()
+        .map((box) => box.closest("label")?.textContent),
+    ).toEqual(["Show duplicate transactions", "Show transfers"]);
+
+    await userEvent.click(checkbox("Show transfers"));
+
+    expect(view.showTransfers).toBe(true);
+    expect(view.showDuplicates).toBe(false);
+    await expect.element(checkbox("Show transfers")).toBeChecked();
+    await userEvent.click(checkbox("Show transfers"));
+    expect(view.showTransfers).toBe(false);
+  });
+
+  it("goes down from the duplicates to the transfers, which Space toggles", async () => {
+    await toCorner();
+
+    await userEvent.keyboard("{Enter}{ArrowDown}");
+    await expect.element(checkbox("Show transfers")).toHaveFocus();
+    await userEvent.keyboard(" ");
+
+    expect(view.showTransfers).toBe(true);
+    expect(view.showDuplicates).toBe(false);
+  });
+
   it("makes the corner active when it's pressed", async () => {
     await renderTable();
 
@@ -884,7 +915,8 @@ describe("the table menu", () => {
 
   it("reaches the export with Down, and does it with Enter, the corner still active", async () => {
     await toCorner();
-    await userEvent.keyboard("{Enter}{ArrowDown}");
+    // Past the two checkboxes.
+    await userEvent.keyboard("{Enter}{ArrowDown}{ArrowDown}");
     await expect.element(exportDatabase()).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
@@ -899,7 +931,7 @@ describe("the table menu", () => {
   it("outlines the export while the keyboard has it focused", async () => {
     await toCorner();
 
-    await userEvent.keyboard("{Enter}{ArrowDown}");
+    await userEvent.keyboard("{Enter}{ArrowDown}{ArrowDown}");
 
     await expect.element(exportDatabase()).toHaveFocus();
     expect(getComputedStyle(exportDatabase().element()).outlineStyle).toBe("solid");

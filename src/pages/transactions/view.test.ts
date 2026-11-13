@@ -490,6 +490,37 @@ describe("the rows a view shows", () => {
       );
     });
 
+    it("gives hidden transfers no number, so the rest have no gaps", () => {
+      const [first, second, third] = days();
+      const transfer = { ...second!, transfer_account: "Savings" };
+      const rows = [first!, transfer, third!];
+
+      expect(numbers(rows)).toEqual([1, 2]);
+      expect(numbers(rows, { showTransfers: true })).toEqual([1, 2, 3]);
+    });
+
+    it("gives a hidden transfer no number when a filter would hide it too", () => {
+      const [first, second, third] = days();
+      const transfer = { ...second!, transfer_account: "Savings" };
+
+      // Hiding Food hides only the transfer, which the two Rent rows don't count.
+      expect(numbers([first!, transfer, third!], { hiddenCategories: new Set(["Food"]) })).toEqual([
+        1, 2,
+      ]);
+    });
+
+    it("keeps a shown transfer's number when a filter hides it, skipping it", () => {
+      const [first, second, third] = days();
+      const transfer = { ...second!, transfer_account: "Savings" };
+
+      expect(
+        numbers([first!, transfer, third!], {
+          showTransfers: true,
+          hiddenCategories: new Set(["Food"]),
+        }),
+      ).toEqual([1, 3]);
+    });
+
     it("gives a removed row no number, and the rows after it the ones before theirs", () => {
       const rows = days();
       const order = sortOrder(rows, DEFAULT_VIEW.sort, NAMES, NO_RATES);
@@ -601,6 +632,38 @@ describe("the rows a view shows", () => {
       expect(shown([original, duplicate], { showDuplicates: true })).toEqual(
         ids([duplicate, original]),
       );
+    });
+
+    it("hides the transfers until they're shown", () => {
+      const spending = row();
+      const transfer = row({ transfer_account: "Savings" });
+
+      expect(shown([spending, transfer])).toEqual([spending.id]);
+      expect(shown([spending, transfer], { showTransfers: true })).toEqual(
+        ids([transfer, spending]),
+      );
+    });
+
+    it("shows a transfer that's also a duplicate only when both are shown", () => {
+      const original = row();
+      const both = row({ transfer_account: "Savings", duplicate_of: original.id });
+      const rows = [original, both];
+
+      expect(shown(rows)).toEqual([original.id]);
+      expect(shown(rows, { showDuplicates: true })).toEqual([original.id]);
+      expect(shown(rows, { showTransfers: true })).toEqual([original.id]);
+      expect(shown(rows, { showDuplicates: true, showTransfers: true })).toEqual(
+        ids([both, original]),
+      );
+    });
+
+    it("hides a shown transfer the columns' filters don't let through", () => {
+      const card = row({ account_name: "Card", transfer_account: "Savings" });
+      const checking = row({ account_name: "Checking", transfer_account: "Savings" });
+
+      expect(
+        shown([card, checking], { showTransfers: true, hiddenAccounts: new Set(["Card"]) }),
+      ).toEqual([checking.id]);
     });
 
     it("shows only what every filter lets through", () => {
@@ -739,14 +802,15 @@ describe("withHidden", () => {
       row({ category: "Rent" }),
       row({ duplicate_of: "t1" }),
       row({ category: "Rent" }),
+      row({ transfer_account: "Savings" }),
     ];
     const view = { ...DEFAULT_VIEW, hiddenCategories: new Set(["Rent"]) };
     const before = viewHidden(rows.slice(0, 2), view, NAMES, TODAY);
 
     // The row at 4 isn't among those given.
-    expect(withHidden(before, [2, 3], rows, view, NAMES, TODAY)).toEqual({
+    expect(withHidden(before, [2, 3, 5], rows, view, NAMES, TODAY)).toEqual({
       filtered: new Set([0, 2]),
-      uncounted: new Set([3]),
+      uncounted: new Set([3, 5]),
     });
   });
 });

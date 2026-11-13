@@ -388,6 +388,82 @@ describe("TransactionsPage", () => {
     await expect.poll(() => columnTexts(COUNTERPARTY)).toEqual(["Corner Market", "Café Lumen"]);
   });
 
+  /** Café Lumen marked as a transfer to Savings. */
+  const WITH_TRANSFER = `${TWO_TRANSACTIONS};
+    UPDATE transactions SET transfer_account = 'Savings' WHERE id = '${OLDER}'`;
+
+  /** Shows the transfers, from the table's menu. */
+  async function showTransfers() {
+    await userEvent.click(page.getByRole("button", { name: "Table options" }));
+    await userEvent.click(page.getByRole("checkbox", { name: "Show transfers" }));
+    await userEvent.keyboard("{Escape}");
+  }
+
+  it("hides the transfers until the table's menu shows them", async () => {
+    await loggedIn(await storedDatabase(WITH_TRANSFER));
+    await renderApp("/transactions");
+    await expect.element(page.getByRole("grid")).toBeVisible();
+    expect(columnTexts(COUNTERPARTY)).toEqual(["Corner Market"]);
+
+    await showTransfers();
+
+    await expect.poll(() => columnTexts(COUNTERPARTY)).toEqual(["Corner Market", "Café Lumen"]);
+  });
+
+  it("shows a transfer that's also a duplicate only with both shown", async () => {
+    await loggedIn(
+      await storedDatabase(`${WITH_TRANSFER};
+        UPDATE transactions SET duplicate_of = '${NEWER}' WHERE id = '${OLDER}'`),
+    );
+    await renderApp("/transactions");
+    await expect.element(page.getByRole("grid")).toBeVisible();
+
+    await showTransfers();
+    // The menu's closed, so the view has changed.
+    await expect
+      .element(page.getByRole("dialog", { name: /^Table options/ }))
+      .not.toBeInTheDocument();
+    expect(columnTexts(COUNTERPARTY)).toEqual(["Corner Market"]);
+
+    await showDuplicates();
+    await expect.poll(() => columnTexts(COUNTERPARTY)).toEqual(["Corner Market", "Café Lumen"]);
+  });
+
+  it("keeps rows marked as a transfer where they are, though transfers are hidden", async () => {
+    // The two sides are in different accounts, as a transfer's have to be.
+    await loggedIn(
+      await storedDatabase(`${TWO_TRANSACTIONS};
+        UPDATE transactions SET account_name = 'Savings' WHERE id = '${NEWER}'`),
+    );
+    await renderApp("/transactions");
+    await expect.element(page.getByRole("grid")).toBeVisible();
+    await userEvent.click(page.getByText("Café Lumen").shown());
+
+    await userEvent.click(page.getByRole("button", { name: "Mark as transfer" }));
+    await expect.element(page.getByText("Marking as transfer")).toBeVisible();
+    await userEvent.click(page.getByText("Corner Market").shown());
+    await userEvent.click(page.getByRole("button", { name: "Mark as transfer with row 1" }));
+
+    await expect
+      .element(await cellOf("Café Lumen", REMARKS))
+      .toHaveTextContent("Transfer to Savings.");
+    expect(columnTexts(COUNTERPARTY)).toEqual(["Corner Market", "Café Lumen"]);
+  });
+
+  it("unmarks a transfer from the action bar, once transfers are shown", async () => {
+    await loggedIn(await storedDatabase(WITH_TRANSFER));
+    await renderApp("/transactions");
+    await expect.element(page.getByRole("grid")).toBeVisible();
+    await showTransfers();
+    await userEvent.click(page.getByText("Café Lumen").shown());
+
+    await userEvent.click(page.getByRole("button", { name: "Unmark as transfer" }));
+
+    await expect.element(saveButton()).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Mark as transfer" })).toBeVisible();
+    expect(columnTexts(COUNTERPARTY)).toEqual(["Corner Market", "Café Lumen"]);
+  });
+
   it("unmarks a duplicate from the action bar, which an undo marks again", async () => {
     await loggedIn(await storedDatabase(WITH_DUPLICATE));
     await renderApp("/transactions");
@@ -896,6 +972,35 @@ describe("TransactionsPage", () => {
 
       await expect.poll(counterparties).toEqual(["Café Lumen", "Corner Market"]);
       expect(numbers()).toEqual(["1", "2"]);
+    });
+
+    it("gives the hidden transfers no numbers, numbering again once they're shown", async () => {
+      await loggedIn(await storedDatabase(WITH_TRANSFER));
+      await renderApp("/transactions");
+      await pick("Date", "radio", "Oldest transactions first");
+      // Café Lumen, a transfer, would be first.
+      await expect.poll(counterparties).toEqual(["Corner Market"]);
+      expect(numbers()).toEqual(["1"]);
+
+      await showTransfers();
+
+      await expect.poll(counterparties).toEqual(["Café Lumen", "Corner Market"]);
+      expect(numbers()).toEqual(["1", "2"]);
+    });
+
+    it("leaves the transfers out of the CSV until they're shown", async () => {
+      await loggedIn(await storedDatabase(WITH_TRANSFER));
+      await renderApp("/transactions");
+      await expect.element(page.getByText("Corner Market").shown()).toBeVisible();
+
+      const hidden = await exportCsv();
+      expect(hidden.text).toContain("Corner Market");
+      expect(hidden.text).not.toContain("Café Lumen");
+
+      await showTransfers();
+      await expect.poll(counterparties).toEqual(["Corner Market", "Café Lumen"]);
+      const shown = await exportCsv();
+      expect(shown.text).toContain("Café Lumen");
     });
 
     /** Exports CSV from the table's menu, giving the file's name and text, byte order mark and all. */

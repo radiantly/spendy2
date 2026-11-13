@@ -103,6 +103,11 @@ export function TableMenu({
           checked={view.showDuplicates}
           onToggle={(showDuplicates) => onViewChange({ ...view, showDuplicates })}
         />
+        <CheckboxItem
+          label="Show transfers"
+          checked={view.showTransfers}
+          onToggle={(showTransfers) => onViewChange({ ...view, showTransfers })}
+        />
       </MenuGroup>
       <MenuGroup title="Export">
         <ActionItem

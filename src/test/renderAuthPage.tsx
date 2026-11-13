@@ -1,11 +1,11 @@
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { Toaster } from "sonner";
 import { IconContext } from "react-icons";
 import { render } from "vitest-browser-react";
 import { page, type Locator } from "vitest/browser";
 import { expect } from "vitest";
 import AuthProvider from "../auth/AuthProvider.tsx";
+import Toasts from "../components/Toasts.tsx";
 import { iconContext, routes } from "../routes.tsx";
 
 /** Renders the app's routes at `path`, with the same providers as App. */
@@ -15,7 +15,7 @@ export async function renderApp(path: string) {
     <IconContext value={iconContext}>
       <AuthProvider>
         <RouterProvider router={router} />
-        <Toaster />
+        <Toasts />
       </AuthProvider>
     </IconContext>,
   );

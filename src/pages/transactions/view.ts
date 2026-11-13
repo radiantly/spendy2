@@ -49,6 +49,8 @@ export type TransactionsView = {
   hiddenCurrencies: ReadonlySet<string>;
   /** Whether those marked as a duplicate of another (see marks.ts) are shown. */
   showDuplicates: boolean;
+  /** Whether those marked as a transfer to another account (see marks.ts) are shown. */
+  showTransfers: boolean;
 };
 
 export const DEFAULT_VIEW: TransactionsView = {
@@ -59,6 +61,7 @@ export const DEFAULT_VIEW: TransactionsView = {
   flow: "all",
   hiddenCurrencies: new Set(),
   showDuplicates: false,
+  showTransfers: false,
 };
 
 /** The names the view's filters are by. */
@@ -85,7 +88,8 @@ function listedNames(names: ViewNames) {
 /**
  * The transactions a view hides, as positions in its rows. Those `filtered`
  * out by the columns' filters keep their numbers, so the numbers shown skip
- * theirs. The `uncounted`, duplicates while those aren't shown, take none.
+ * theirs. The `uncounted`, duplicates and transfers while those aren't
+ * shown, take none: one that's both is shown only when both are.
  */
 export type Hidden = {
   filtered: ReadonlySet<number>;
@@ -111,6 +115,7 @@ function hiderFor(view: TransactionsView, names: ViewNames, today: NaiveDate) {
     checks.push((row) => !view.hiddenCurrencies.has(row.currency));
   return (row: ListedTransaction): keyof Hidden | null => {
     if (!view.showDuplicates && row.duplicate_of !== null) return "uncounted";
+    if (!view.showTransfers && row.transfer_account !== null) return "uncounted";
     return checks.every((check) => check(row)) ? null : "filtered";
   };
 }
