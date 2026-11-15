@@ -8,10 +8,12 @@ import ProfileMenu from "./ProfileMenu.tsx";
 const ACTIVE_TAB = "--active-tab";
 
 type HeaderProps =
-  | { username?: undefined; onLogOut?: undefined; actions?: undefined }
+  | { username?: undefined; onSettings?: undefined; onLogOut?: undefined; actions?: undefined }
   | {
       /** The logged in user. Without one, the header links to the login instead. */
       username: string;
+      /** Opens the settings, from their menu. */
+      onSettings: () => void;
       /** Logs the user out, from their menu. */
       onLogOut: () => void;
       /** Shown before the user's avatar. */
@@ -22,7 +24,7 @@ type HeaderProps =
  * The app's header: the logo, and for a logged in user the main tabs and
  * their avatar, which opens their menu.
  */
-function Header({ username, onLogOut, actions }: HeaderProps) {
+function Header({ username, onSettings, onLogOut, actions }: HeaderProps) {
   return (
     // On phones, the sides share the room the tabs leave equally, so the
     // tabs sit in the middle, close enough for the avatar's ring at 360px.
@@ -56,7 +58,7 @@ function Header({ username, onLogOut, actions }: HeaderProps) {
         ) : (
           <>
             {actions}
-            <ProfileMenu username={username} onLogOut={onLogOut} />
+            <ProfileMenu username={username} onSettings={onSettings} onLogOut={onLogOut} />
           </>
         )}
       </div>

@@ -12,6 +12,7 @@ import {
   sortOrder,
   viewHidden,
   withArrived,
+  withCategoryRenamed,
   withHidden,
   type CurrencyFilter,
   type SortColumn,
@@ -933,6 +934,22 @@ describe("flowView", () => {
       currencies: { kind: "shown", codes: new Set(["USD"]) },
       currencyByAccount: true,
     });
+  });
+});
+
+describe("withCategoryRenamed", () => {
+  it("keeps a hidden category hidden under its new name", () => {
+    const view = { ...DEFAULT_VIEW, hiddenCategories: new Set(["Rent", null]) };
+
+    expect(withCategoryRenamed(view, "Rent", "Housing").hiddenCategories).toEqual(
+      new Set(["Housing", null]),
+    );
+  });
+
+  it("leaves a view that doesn't hide the category as it is", () => {
+    const view = { ...DEFAULT_VIEW, hiddenCategories: new Set(["Food"]) };
+
+    expect(withCategoryRenamed(view, "Rent", "Housing")).toBe(view);
   });
 });
 

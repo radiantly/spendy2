@@ -5,8 +5,8 @@ import { deriveKek } from "../lib/kek.ts";
 import { EXPORT_KEY, SOURCE_HASH, TOKEN, transactionId } from "../test/fixtures.ts";
 import { savedElsewhere, serve } from "../test/storedDatabase.ts";
 import { Database, openDatabase } from "./database.ts";
-import type { DatabaseHistory } from "./databaseContext.ts";
-import { EditHistory } from "./editHistory.ts";
+import type { DatabaseHistory, Edit } from "./databaseContext.ts";
+import { EditHistory, type Moved } from "./editHistory.ts";
 import { compareNewestFirst, LIST_TRANSACTIONS, newestFirst } from "./queries/transactions.ts";
 import { createQueryClient } from "./queryClient.ts";
 import {
@@ -63,6 +63,13 @@ afterEach(() => {
   stopSyncing();
   database.close();
 });
+
+/** The cells of the transactions' edit undone or redone. */
+function cellsOf(moved: Moved<Edit> | null) {
+  const about = moved!.step.about;
+  if (about.kind !== "transaction") throw new Error(`Not a transaction edit: ${about.kind}`);
+  return about.cells;
+}
 
 /** Reads the transactions for the page again. */
 const read = () => queryClient.fetchQuery({ ...transactionsQuery(database), staleTime: 0 });
@@ -341,15 +348,12 @@ describe("addTransaction", () => {
 
       const redone = await history.redo();
 
-      expect(redone?.step.about.cells.map(({ field }) => field).sort()).toEqual([
-        "account_name",
-        "amount",
-        "category",
-        "counterparty",
-        "naive_date",
-        "remarks",
-      ]);
-      expect(new Set(redone?.step.about.cells.map((cell) => cell.id))).toEqual(new Set([id]));
+      expect(
+        cellsOf(redone)
+          .map(({ field }) => field)
+          .sort(),
+      ).toEqual(["account_name", "amount", "category", "counterparty", "naive_date", "remarks"]);
+      expect(new Set(cellsOf(redone).map((cell) => cell.id))).toEqual(new Set([id]));
     });
   });
 });
@@ -412,7 +416,7 @@ describe("deleteTransactions", () => {
 
     const undone = await history.undo();
 
-    const cells = undone!.step.about.cells;
+    const cells = cellsOf(undone);
     expect(cells).toHaveLength(12);
     for (const id of [idOf("A"), idOf("B")])
       expect(
@@ -573,7 +577,7 @@ describe("markTransactions", () => {
 
     const undone = await history.undo();
 
-    const cells = undone!.step.about.cells;
+    const cells = cellsOf(undone);
     expect(new Set(cells.map(({ id }) => id))).toEqual(new Set([idOf("Copy")]));
     expect(cells.map(({ field }) => field).sort()).toEqual([
       "account_name",

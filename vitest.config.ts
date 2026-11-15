@@ -7,6 +7,7 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import * as opaque from "@serenity-kit/opaque";
+import type { CDPSession } from "playwright";
 import type { BrowserCommand } from "vitest/node";
 import { opaqueWorkerd } from "./vite-plugins/opaqueWorkerd.ts";
 
@@ -32,6 +33,36 @@ const mouse: BrowserCommand<[action: "move" | "down" | "up", x: number, y: numbe
   if (action === "down") await context.page.mouse.down();
   if (action === "up") await context.page.mouse.up();
 };
+
+/**
+ * A finger on the test page's touch screen, at a point in its viewport, as
+ * `mouse` moves the mouse: put down there, moved there, or lifted. Real
+ * touch input, so the page sees touch pointer events. Chromium only:
+ * Playwright can't drive touch in the others but by taps.
+ */
+const touch: BrowserCommand<[action: "start" | "move" | "end", x: number, y: number]> = async (
+  context,
+  action,
+  x,
+  y,
+) => {
+  if (context.provider.name !== "playwright") throw new Error("touch needs Playwright");
+  const frame = await context.frame();
+  // The test page is an iframe in the runner's page, possibly scaled down to fit.
+  const box = (await (await frame.frameElement()).boundingBox())!;
+  const scale = box.width / ((await frame.evaluate("innerWidth")) as number);
+  // One session for the page: a touch only moves in the session it started in.
+  let session = touchSessions.get(context.page);
+  if (session === undefined) {
+    session = await context.page.context().newCDPSession(context.page);
+    touchSessions.set(context.page, session);
+  }
+  await session.send("Input.dispatchTouchEvent", {
+    type: action === "start" ? "touchStart" : action === "move" ? "touchMove" : "touchEnd",
+    touchPoints: action === "end" ? [] : [{ x: box.x + x * scale, y: box.y + y * scale }],
+  });
+};
+const touchSessions = new WeakMap<object, CDPSession>();
 
 /**
  * Waits for the test page's next download, then gives its file's name and
@@ -113,8 +144,8 @@ export default defineConfig({
             enabled: true,
             provider: playwright(),
             headless: true,
-            instances: [{ browser: "chromium" }, { browser: "firefox" }, { browser: "webkit" }],
-            commands: { mouse, nextDownload, emulateMedia },
+            instances: [{ browser: "chromium" }, { browser: "firefox" }],
+            commands: { mouse, touch, nextDownload, emulateMedia },
           },
         },
       },

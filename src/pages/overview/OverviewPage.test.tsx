@@ -11,6 +11,7 @@ import { pageWidth, rect } from "../../test/renderAuthPage.tsx";
 import { itFailsInFirefox } from "../../test/browsers.ts";
 import { SOURCE_HASH_SQL, transactionId } from "../../test/fixtures.ts";
 import { holdNext } from "../../test/holdNext.ts";
+import { preferDark } from "../../test/media.ts";
 import { chunkOf, serveRates } from "../../test/rates.ts";
 import { loggedIn, savedElsewhere, storedDatabase } from "../../test/storedDatabase.ts";
 
@@ -372,6 +373,15 @@ describe("OverviewPage", () => {
     const asterisk = () => spent().getByRole("button", { name: "About this amount" });
     // By its text: hidden, it has no role to be found by.
     const note = () => spent().getByText(/foreign currency transactions? /);
+    /**
+     * How far the note is from where the asterisk's glyph ends, as it's
+     * drawn: 53% of the way down its line, as measured in Chromium and
+     * Firefox (WebKit's canvas doesn't give the glyph's descent).
+     */
+    const gapUnderGlyph = () => {
+      const { top, height } = rect(asterisk());
+      return rect(note()).top - (top + height * 0.53);
+    };
     const card = () => region("Transactions overview");
     const count = (label: string) =>
       card().getByText(label, { exact: true }).element().nextElementSibling!.textContent;
@@ -398,6 +408,75 @@ describe("OverviewPage", () => {
       await expect
         .element(note())
         .toHaveTextContent("2 foreign currency transactions left out (missing conversions)");
+    });
+
+    it("on a phone, keeps what the asterisk says off the page's width, and shows it on screen when pressed", async () => {
+      await page.viewport(375, 812);
+      await opened(UNCONVERTED);
+      await expect.element(asterisk()).toBeVisible();
+      // Hidden, it doesn't make the page any wider than the screen.
+      await expect.element(note()).not.toBeVisible();
+      expect(document.documentElement.scrollWidth).toBe(pageWidth());
+
+      await userEvent.click(asterisk());
+
+      await expect.element(note()).toBeVisible();
+      expect(rect(note()).left).toBeGreaterThanOrEqual(0);
+      expect(rect(note()).right).toBeLessThanOrEqual(pageWidth());
+      expect(document.documentElement.scrollWidth).toBe(pageWidth());
+      // Close under the glyph, not the bottom of its line: its margin, 0.125rem.
+      expect(gapUnderGlyph()).toBeCloseTo(2, 0);
+    });
+
+    it("on a wide screen, shows what the asterisk says down and to the right of it", async () => {
+      await page.viewport(1280, 900);
+      await opened(UNCONVERTED);
+
+      await userEvent.click(asterisk());
+
+      await expect.element(note()).toBeVisible();
+      expect(rect(note()).left).toBeCloseTo(rect(asterisk()).right, 0);
+      // Close under the glyph, not the bottom of its line: its margin, 0.125rem.
+      expect(gapUnderGlyph()).toBeCloseTo(2, 0);
+    });
+
+    it("shows what the asterisk says light on dark, on the lime card, in either theme", async () => {
+      await preferDark();
+      await opened(UNCONVERTED);
+
+      await userEvent.click(asterisk());
+      await userEvent.unhover(asterisk());
+
+      await expect.element(note()).toBeVisible();
+      const { backgroundColor, color } = getComputedStyle(note().element());
+      // #0f0f0f and #f4f1ea, as in light mode: not the page's colours, which swap.
+      expect(backgroundColor).toBe("rgb(15, 15, 15)");
+      expect(color).toBe("rgb(244, 241, 234)");
+    });
+
+    it("fades what the asterisk says in and out", async () => {
+      await opened(UNCONVERTED);
+      // Which of its properties have started to change gradually.
+      let faded: string[] = [];
+      note()
+        .element()
+        .addEventListener("transitionrun", (event) =>
+          faded.push((event as TransitionEvent).propertyName),
+        );
+
+      await userEvent.click(asterisk());
+
+      await expect.element(note()).toBeVisible();
+      await expect.poll(() => faded).toContain("opacity");
+      await expect.poll(() => getComputedStyle(note().element()).opacity).toBe("1");
+
+      faded = [];
+      // Pressed again, and no longer hovered, which would keep it open.
+      await userEvent.click(asterisk());
+      await userEvent.unhover(asterisk());
+
+      await expect.poll(() => faded).toContain("opacity");
+      await expect.element(note()).not.toBeVisible();
     });
 
     it("has no asterisk when every transaction has an amount stored", async () => {

@@ -7,6 +7,7 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import type { Database } from "./database.ts";
 import type { DatabaseHistory, Edit, TransactionEdit } from "./databaseContext.ts";
 import type { Moved } from "./editHistory.ts";
+import { sameNocase } from "./nocase.ts";
 import {
   compareNewestFirst,
   DELETE_CONVERSION,
@@ -210,9 +211,28 @@ function storedFor(stored: ListedTransaction, patch: TransactionPatch): Partial<
   return "currency" in patch ? { ...fields, conversions: stored.conversions } : fields;
 }
 
-async function refreshCategories(queryClient: QueryClient, database: Database) {
+/** Reads the categories the transactions' menus list again, where the transactions have been read. */
+export async function refreshCategories(queryClient: QueryClient, database: Database) {
   const categories = categoriesOf(await database.query(LIST_CATEGORIES));
   update(queryClient, database, (current) => ({ ...current, categories }));
+}
+
+/**
+ * Shows the category `from` renamed `to` in the transactions set to it, as
+ * the schema renames it there: each spelling of it, in whatever case.
+ */
+export function renameCategoryInTransactions(
+  queryClient: QueryClient,
+  database: Database,
+  from: string,
+  to: string,
+) {
+  update(queryClient, database, (current) => ({
+    ...current,
+    rows: current.rows.map((row) =>
+      row.category !== null && sameNocase(row.category, from) ? { ...row, category: to } : row,
+    ),
+  }));
 }
 
 /**

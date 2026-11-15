@@ -118,6 +118,23 @@ export function flowView(
 }
 
 /**
+ * `view` after the category `from` was renamed `to`: its transactions stay
+ * hidden if they were. Both are as the categories table spells them, as
+ * the filter has them.
+ */
+export function withCategoryRenamed(
+  view: TransactionsView,
+  from: string,
+  to: string,
+): TransactionsView {
+  if (!view.hiddenCategories.has(from)) return view;
+  const hiddenCategories = new Set(view.hiddenCategories);
+  hiddenCategories.delete(from);
+  hiddenCategories.add(to);
+  return { ...view, hiddenCategories };
+}
+
+/**
  * The names the view's filters are by: the accounts' with their currencies
  * (see `currencyByAccount`), and the categories'.
  */

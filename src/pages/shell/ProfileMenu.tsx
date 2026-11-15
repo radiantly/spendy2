@@ -49,18 +49,33 @@ function MenuItem({
  * out of the avatar, which stays where it is: a stick figure's drawn around
  * it, its head, with the items at its left (see the view transition in
  * index.css). Log out does `onLogOut`, the menu going with the page it's
- * on; Settings only closes it, for now.
+ * on; Settings closes it and does `onSettings`.
  */
-function ProfileMenu({ username, onLogOut }: { username: string; onLogOut: () => void }) {
+function ProfileMenu({
+  username,
+  onSettings,
+  onLogOut,
+}: {
+  username: string;
+  onSettings: () => void;
+  onLogOut: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const headingId = useId();
 
-  function toggle(opening: boolean) {
+  /**
+   * Opens or closes the menu, then does `after` as part of the same change:
+   * what it shows comes in as the menu goes. After the menu's closed, so
+   * focus is back on the avatar by then, for a dialog `after` opens to give
+   * it back to.
+   */
+  function toggle(opening: boolean, after?: () => void) {
     document.startViewTransition(() => {
       flushSync(() => setOpen(opening));
       if (opening) dialogRef.current!.showModal();
       else dialogRef.current!.close();
+      if (after) flushSync(after);
     });
   }
   const close = () => toggle(false);
@@ -133,7 +148,7 @@ function ProfileMenu({ username, onLogOut }: { username: string; onLogOut: () =>
           </h2>
           <ul className="text-sm">
             <li>
-              <MenuItem icon={FaGear} label="Settings" onPick={close} />
+              <MenuItem icon={FaGear} label="Settings" onPick={() => toggle(false, onSettings)} />
             </li>
             <li>
               <MenuItem icon={FaRightFromBracket} label="Log out" onPick={onLogOut} />

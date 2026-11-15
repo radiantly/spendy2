@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { onCategoryRenamed } from "../../db/categories.ts";
 import { useOpenDatabase } from "../../db/useDatabase.ts";
 import { today, type PeriodChoice } from "../../lib/period.ts";
 import { startingChoiceQuery } from "../overview/loadOverview.ts";
-import { DEFAULT_VIEW, type TransactionsView } from "../transactions/view.ts";
+import { DEFAULT_VIEW, withCategoryRenamed, type TransactionsView } from "../transactions/view.ts";
 import { SharedViewContext } from "./sharedView.ts";
 
 /**
@@ -26,6 +27,16 @@ function SharedViewProvider({ children }: { children: ReactNode }) {
   const startOn = isError ? ({ kind: "all" } as const) : starting;
   if (transactionsView === null && startOn !== undefined)
     setTransactionsView({ ...DEFAULT_VIEW, dates: startOn });
+
+  // A category the transactions are filtered by follows a rename (e.g. from
+  // the settings), so its transactions stay hidden.
+  useEffect(
+    () =>
+      onCategoryRenamed(database, (from, to) =>
+        setTransactionsView((view) => view && withCategoryRenamed(view, from, to)),
+      ),
+    [database],
+  );
 
   const setPeriod = (period: PeriodChoice) =>
     setTransactionsView((view) => view && { ...view, dates: period });

@@ -24,7 +24,7 @@ describe("Header", () => {
 
   it("shows the Documentation tab from 768px wide", async () => {
     await page.viewport(767, 800);
-    await renderAt("/", <Header username="alice" onLogOut={() => {}} />);
+    await renderAt("/", <Header username="alice" onSettings={() => {}} onLogOut={() => {}} />);
     const documentation = page.getByRole("link", { name: "Documentation" });
     await expect.element(page.getByRole("link", { name: "Overview" })).toBeVisible();
     // hidden, so out of the accessibility tree
@@ -39,7 +39,12 @@ describe("Header", () => {
   it("shows a user the tabs, and their avatar after the actions", async () => {
     await renderAt(
       "/docs",
-      <Header username="alice" onLogOut={() => {}} actions={<button>Save</button>} />,
+      <Header
+        username="alice"
+        onSettings={() => {}}
+        onLogOut={() => {}}
+        actions={<button>Save</button>}
+      />,
     );
 
     await expect.element(page.getByRole("navigation", { name: "Main" })).toBeVisible();

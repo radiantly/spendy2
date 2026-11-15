@@ -88,6 +88,24 @@
   }
 }
 
+/*
+ * Where an amount's note (ConversionNote.tsx) is put when there's no room
+ * for it to the right of its asterisk, as on a phone, where it's wider than
+ * either side of it: under the asterisk (or over it), across from it, but
+ * moved along to stay a little in from the window's edges.
+ */
+@position-try --conversion-note-across {
+  position-area: bottom span-all;
+  justify-self: anchor-center;
+  margin: 0.125rem 0.5rem 0;
+}
+
+@position-try --conversion-note-across-above {
+  position-area: top span-all;
+  justify-self: anchor-center;
+  margin: 0 0.5rem 0.125rem;
+}
+
 /* Any view transition is at once where reduced motion is preferred. */
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*),

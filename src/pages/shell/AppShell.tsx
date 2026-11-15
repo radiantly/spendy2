@@ -3,6 +3,7 @@ import { matchPath, Navigate, useLocation } from "react-router";
 import { useAuth } from "../../auth/useAuth.ts";
 import DatabaseProvider from "../../db/DatabaseProvider.tsx";
 import { useDatabase } from "../../db/useDatabase.ts";
+import SettingsModal from "../settings/SettingsModal.tsx";
 import Header from "./Header.tsx";
 import { useHistoryKeys } from "./historyKeys.ts";
 import SaveControls from "./SaveControls.tsx";
@@ -57,20 +58,46 @@ function AppShell({ pages }: { pages: readonly ShellPage[] }) {
       onUpdated={showUpdated}
       onUpdateFailed={showUpdateFailed}
     >
+      <UserLayout username={state.session.username} onLogOut={logout}>
+        <DatabasePages pages={databasePages} />
+        <PublicPages pages={publicPages} />
+      </UserLayout>
+    </DatabaseProvider>
+  );
+}
+
+/**
+ * The layout for a logged in user: their header, whose menu opens the
+ * settings over the page, and the controls that save their database.
+ */
+function UserLayout({
+  username,
+  onLogOut,
+  children,
+}: {
+  username: string;
+  onLogOut: () => void;
+  children: ReactNode;
+}) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  return (
+    <>
       <Layout
         header={
           <Header
-            username={state.session.username}
-            onLogOut={logout}
+            username={username}
+            onSettings={() => setSettingsOpen(true)}
+            onLogOut={onLogOut}
             actions={<SaveControls placement="header" />}
           />
         }
         footer={<SaveControls placement="floating" />}
       >
-        <DatabasePages pages={databasePages} />
-        <PublicPages pages={publicPages} />
+        {children}
       </Layout>
-    </DatabaseProvider>
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+    </>
   );
 }
 

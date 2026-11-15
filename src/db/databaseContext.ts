@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { CategoryChange } from "./categories.ts";
 import type { Database, SaveResult } from "./database.ts";
 import type { EditHistory } from "./editHistory.ts";
 import type { EditedCell } from "./queries/transactions.ts";
@@ -17,8 +18,16 @@ export type TransactionEdit = {
   description: string;
 };
 
+/** A change to the categories (see categories.ts), and what it did, in words. */
+export type CategoryEdit = {
+  kind: "category";
+  change: CategoryChange;
+  /** What it did, to follow "Undid" or "Redid": "moving Groceries under Food". */
+  description: string;
+};
+
 /** What an edit was, by the kind of thing it changed. */
-export type Edit = TransactionEdit;
+export type Edit = TransactionEdit | CategoryEdit;
 
 /** Undo and redo of the edits to the open database. */
 export type DatabaseHistory = EditHistory<Edit>;

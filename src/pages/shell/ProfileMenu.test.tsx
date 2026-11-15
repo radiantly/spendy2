@@ -15,10 +15,12 @@ const figure = () =>
 
 let startViewTransition: MockInstance<Document["startViewTransition"]>;
 const onLogOut = vi.fn();
+const onSettings = vi.fn();
 
 beforeEach(() => {
   startViewTransition = vi.spyOn(document, "startViewTransition");
   onLogOut.mockReset();
+  onSettings.mockReset();
 });
 
 /**
@@ -39,7 +41,7 @@ const avatarButton = () => page.getByRole("button", { name: "Logged in as alice"
 async function renderMenu() {
   await render(
     <div className="flex justify-end p-4">
-      <ProfileMenu username="alice" onLogOut={onLogOut} />
+      <ProfileMenu username="alice" onSettings={onSettings} onLogOut={onLogOut} />
     </div>,
   );
   await expect.element(avatarButton()).toBeVisible();
@@ -283,13 +285,17 @@ describe("ProfileMenu", () => {
     expect(getComputedStyle(figure()).color).toBe("rgb(218, 246, 94)");
   });
 
-  it("only closes from Settings, for now", async () => {
-    await openMenu();
+  it("closes and opens the settings from Settings, focus back on the avatar by then", async () => {
+    const button = await openMenu("keyboard");
+    let focused: Element | null = null;
+    onSettings.mockImplementation(() => (focused = document.activeElement));
 
     await userEvent.click(page.getByRole("button", { name: "Settings" }));
 
     await expect.element(menu()).not.toBeInTheDocument();
     await expect.element(page.getByRole("img", { name: "Logged in as alice" })).toBeVisible();
+    expect(onSettings).toHaveBeenCalledOnce();
+    expect(focused).toBe(button);
     expect(onLogOut).not.toHaveBeenCalled();
   });
 

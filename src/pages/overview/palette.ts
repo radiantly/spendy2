@@ -1,7 +1,7 @@
 import type { TopCategorySpending } from "./shape.ts";
 
 /** Top-level categories' colours, by rank in the period's spending; repeated past the last. */
-const CATEGORY_COLORS = [
+export const CATEGORY_COLORS = [
   "var(--color-lime)",
   "var(--color-coral)",
   "var(--color-lavender)",

@@ -19,18 +19,9 @@ function CategoriesCard({ overview, className = "" }: { overview: Overview; clas
     name === null ? UNCATEGORIZED_COLOR : colors.get(name)!;
   // Uncategorized comes last, but can be the most.
   const most = Math.max(0, ...categories.map(({ spent }) => spent));
-  const named = categories.filter(({ name }) => name !== null).length;
 
   return (
-    <Card
-      title="Where it went"
-      aside={
-        <span className="font-mono text-xs text-ink-muted">
-          {named} {named === 1 ? "category" : "categories"}
-        </span>
-      }
-      className={className}
-    >
+    <Card title="Where it went" className={className}>
       {categories.length === 0 ? (
         <p className="text-ink-muted">Nothing spent in this period.</p>
       ) : (

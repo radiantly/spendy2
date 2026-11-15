@@ -5,8 +5,20 @@ import type { DatabaseHistory, Edit } from "../../db/databaseContext.ts";
 import { ClosedError } from "../../db/rpc.ts";
 import { historyKey, type HistoryDirection } from "../../lib/historyKey.ts";
 
-/** The page each kind of edit shows on: undoing it there, it can be seen. */
-const SHOWN_ON: Record<Edit["kind"], string> = { transaction: "/transactions" };
+/**
+ * The page each kind of edit shows on: undoing it there, it can be seen.
+ * The categories' are shown in the settings, which have no page of their own.
+ */
+const SHOWN_ON: Record<Edit["kind"], string | null> = {
+  transaction: "/transactions",
+  category: null,
+};
+
+/** Whether an undo or redo of an edit of `kind` can be seen on `pathname`'s page. */
+function isShownOn(kind: Edit["kind"], pathname: string) {
+  const page = SHOWN_ON[kind];
+  return page !== null && matchPath(page, pathname) !== null;
+}
 
 /**
  * Undoes or redoes the latest edit. Says what it did when that can't be seen
@@ -22,7 +34,7 @@ async function travel(history: DatabaseHistory, direction: HistoryDirection, pat
           moved.error instanceof Error ? moved.error.message : String(moved.error)
         }`,
       );
-    else if (!matchPath(SHOWN_ON[moved.step.about.kind], pathname))
+    else if (!isShownOn(moved.step.about.kind, pathname))
       toast(`${direction === "undo" ? "Undid" : "Redid"} ${moved.step.about.description}`, {
         duration: 3000,
       });

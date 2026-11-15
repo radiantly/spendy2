@@ -16,6 +16,7 @@ import { EditHistory } from "./editHistory.ts";
 import { COUNT_TRANSACTIONS } from "./queries/transactions.ts";
 import { createQueryClient, databaseKey, refreshAfterWrites } from "./queryClient.ts";
 import { RemoteError } from "./rpc.ts";
+import { keepCategoriesInSync } from "./categories.ts";
 import { keepTransactionsInSync } from "./transactions.ts";
 
 /** For `useSyncExternalStore` while there's no database: nothing ever changes. */
@@ -178,6 +179,7 @@ function DatabaseProvider({
     const { database, history } = state;
     const stopRefreshing = refreshAfterWrites(queryClient, database);
     const stopSyncing = keepTransactionsInSync(queryClient, database, history);
+    const stopSyncingCategories = keepCategoriesInSync(queryClient, database, history);
     let { rebases } = database;
     const stopTelling = database.subscribe(() => {
       if (database.rebases === rebases) return;
@@ -189,6 +191,7 @@ function DatabaseProvider({
     return () => {
       stopRefreshing();
       stopSyncing();
+      stopSyncingCategories();
       stopTelling();
       database.close();
       queryClient.removeQueries({ queryKey: databaseKey(database) });
