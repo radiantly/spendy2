@@ -15,6 +15,7 @@ import {
   RATES_ORIGIN,
   ratesQuery,
   useRates,
+  ratesLoaded,
   useRatesProgress,
 } from "./load.ts";
 import { rateOf, type ChunkRef } from "./rates.ts";
@@ -436,6 +437,16 @@ describe("useRatesProgress", () => {
     const { result } = await renderProgress("EUR-5", "USD-1", "USD-5");
 
     await expect.poll(() => result.current).toBe("USD-5");
+  });
+
+  it("names the rates loaded as ratesLoaded does, a chunk asked for twice too", async () => {
+    serve({ "USD-5": USD, "GBP-5": 500 });
+    const names = ["USD-5", "GBP-5", "EUR-5", "USD-5"];
+
+    const { result } = await renderProgress(...names);
+    await expect.poll(() => result.current).toBe("USD-5");
+
+    expect(ratesLoaded(loadedRates(queryClient, refs(...names)))).toBe(result.current);
   });
 
   it("is empty offline, where nothing is on its way", async () => {

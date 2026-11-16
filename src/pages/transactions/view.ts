@@ -35,7 +35,7 @@ export type Flow = "all" | "in" | "out";
 /**
  * Which currencies are shown: all but those `hidden`, or only those `shown`.
  * The menu always keeps those hidden (see TransactionsView). Only the
- * overview's money in and out keeps those shown (see `flowView`), so the
+ * overview's links keep those shown (see `flowView`), so the
  * transactions stay as it counts them, a currency that comes along later
  * too, until the menu changes it.
  */
@@ -113,6 +113,50 @@ export function flowView(
     flow,
     currencies: { kind: "shown", codes: new Set([currency]) },
     currencyByAccount: true,
+    sort: { column: "amount", direction: "descending" },
+  };
+}
+
+/**
+ * The transactions the overview counts as uncategorized over `dates`, in
+ * `currency`: only those without a category, newest first, counted as
+ * `flowView` counts them. Every one of `categories` (as listed) is hidden,
+ * so a category added later shows too.
+ */
+export function uncategorizedView(
+  dates: PeriodChoice,
+  currency: string,
+  categories: readonly string[],
+): TransactionsView {
+  return {
+    ...DEFAULT_VIEW,
+    dates,
+    hiddenCategories: new Set(categories),
+    currencies: { kind: "shown", codes: new Set([currency]) },
+    currencyByAccount: true,
+  };
+}
+
+/**
+ * The overview's foreign currency spends over `dates`, in `currency`: money
+ * out in other currencies, in the accounts shown in it, the largest first.
+ * Those are the transactions in its overview in another currency: the other
+ * `accounts` (as listed) are hidden, so an account added later shows too.
+ * Like the overview, that leaves out duplicates and transfers.
+ */
+export function foreignSpendsView(
+  dates: PeriodChoice,
+  currency: string,
+  accounts: readonly AccountCurrency[],
+): TransactionsView {
+  return {
+    ...DEFAULT_VIEW,
+    dates,
+    flow: "out",
+    hiddenAccounts: new Set(
+      accounts.filter(({ display_currency }) => display_currency !== currency).map(({ name }) => name),
+    ),
+    currencies: { kind: "hidden", codes: new Set([currency]) },
     sort: { column: "amount", direction: "descending" },
   };
 }

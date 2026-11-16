@@ -25,7 +25,7 @@ import {
   type TransactionsFound,
   type UnconvertedTransaction,
 } from "../../db/queries/overview.ts";
-import { loadedRates } from "../../lib/rates/load.ts";
+import { loadedRates, ratesLoaded } from "../../lib/rates/load.ts";
 import type { ChunkRef, Rates } from "../../lib/rates/rates.ts";
 import { fallbackChunks, fallbacksFor } from "./fallbacks.ts";
 import {
@@ -69,6 +69,8 @@ export type Overview = {
   categories: TopCategorySpending[];
   /** The top-level category a category is in, or itself. */
   topCategoryOf: (category: string) => string;
+  /** Every category's name, as the categories table spells it. */
+  categoryNames: string[];
   accounts: AccountActivity[];
   months: MonthTotals[];
   recent: RecentTransaction[];
@@ -78,6 +80,8 @@ export type Overview = {
    * `loadOverview`). The ones that were loaded, it did.
    */
   rateChunks: ChunkRef[];
+  /** Which of them were loaded, as `useRatesProgress` names them. */
+  ratesRead: string;
 };
 
 // The queries' columns match their row types, and the schema guarantees
@@ -164,7 +168,8 @@ export async function loadOverview(
     })
     .then(rowsOf<UnconvertedTransaction>);
   const rateChunks = fallbackChunks(unconverted);
-  const $fallbacks = JSON.stringify(fallbacksFor(unconverted, ratesOf(rateChunks)));
+  const rates = ratesOf(rateChunks);
+  const $fallbacks = JSON.stringify(fallbacksFor(unconverted, rates));
   const binds = ({ from, to }: DateRange) => ({
     $display: display,
     $from: from,
@@ -200,6 +205,7 @@ export async function loadOverview(
     cumulative: cumulativeSpending(daily, period, today),
     categories: spendingByTopCategory(spending, parents),
     topCategoryOf: topCategoryOf(parents),
+    categoryNames: parents.map(({ name }) => name),
     accounts,
     months: monthlyTotals(monthly, months).map((totals) => ({
       ...totals,
@@ -208,24 +214,26 @@ export async function loadOverview(
     })),
     recent,
     rateChunks,
+    ratesRead: ratesLoaded(rates),
   };
 }
 
 /**
  * `loadOverview` as a query: read again after each change to the database.
  * It counts transactions through the exchange rates loaded when it's read,
- * without loading any. `ratesLoaded` says which those are (see
- * `useRatesProgress`): given once more have loaded, it's read again with them.
+ * without loading any, and says which those were (`ratesRead`): whoever
+ * shows it reads it again once more have loaded (see `useRatesProgress`).
+ * They aren't part of its key, so there's one overview of a period in a
+ * currency, read with whichever rates there were.
  */
 export function overviewQuery(
   database: Database,
   choice: PeriodChoice,
   currency: string | null,
   today: NaiveDate,
-  ratesLoaded: string,
 ) {
   return queryOptions({
-    queryKey: [...databaseKey(database), "overview", choice, currency, today, ratesLoaded],
+    queryKey: [...databaseKey(database), "overview", choice, currency, today],
     queryFn: ({ client }) =>
       loadOverview(database, choice, currency, today, (chunks) => loadedRates(client, chunks)),
   });

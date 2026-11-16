@@ -1,54 +1,83 @@
 import { Link } from "react-router";
-import { cardLinkClass, Eyebrow } from "./Card.tsx";
+import { Card, drawnLineClass } from "./Card.tsx";
 import type { Overview } from "./loadOverview.ts";
 
+type Count = {
+  count: number;
+  label: string;
+  color: string;
+  /** Shows the transactions counted, as its link's followed. None: it isn't a link. */
+  onShow?: () => void;
+};
+
 /**
- * What needs attention in the period's transactions: how many have no
- * category, or no amount stored in the overview's currency, those the
- * exchange rates gave one too. When none do, how many there are, and how
- * many spend money in other currencies.
+ * The period's transactions at a glance: how many have no category, or when
+ * none do, how many there are; and how many spend money in other currencies.
+ * Those uncategorized and those spends link to the transactions counted:
+ * `onShowUncategorized` and `onShowForeignSpends` are told, as one's followed.
  */
 function TransactionsOverviewCard({
   overview,
+  onShowUncategorized,
+  onShowForeignSpends,
   className = "",
 }: {
   overview: Overview;
+  onShowUncategorized: () => void;
+  onShowForeignSpends: () => void;
   className?: string;
 }) {
-  const { transactions, uncategorized, unconverted, foreign_currency_spends } = overview.summary;
-  const counts = [
+  const { transactions, uncategorized, foreign_currency_spends } = overview.summary;
+  const counts: Count[] = [
     uncategorized > 0
-      ? { count: uncategorized, label: "uncategorized", color: "text-danger" }
+      ? {
+          count: uncategorized,
+          label: "uncategorized",
+          color: "text-danger",
+          onShow: onShowUncategorized,
+        }
       : {
           count: transactions,
           label: transactions === 1 ? "transaction" : "transactions",
           color: "",
         },
-    unconverted > 0
-      ? { count: unconverted, label: "not converted", color: "text-warning" }
-      : { count: foreign_currency_spends, label: "foreign currency spends", color: "" },
+    {
+      count: foreign_currency_spends,
+      label: "foreign spends",
+      color: "",
+      // Nothing to show without any.
+      onShow: foreign_currency_spends > 0 ? onShowForeignSpends : undefined,
+    },
   ];
 
   return (
-    <section
-      aria-label="Transactions overview"
-      className={`flex flex-col gap-4 rounded-[28px] border border-line bg-surface p-6 ${className}`}
-    >
-      <Eyebrow className="text-ink-muted">Transactions overview (WIP)</Eyebrow>
+    <Card title="At a glance" className={className}>
       <dl className="grid grid-cols-2 gap-3">
-        {counts.map(({ count, label, color }) => (
-          <div key={label} className="flex flex-col-reverse justify-end gap-1">
-            <dt className="text-sm text-ink-muted">{label}</dt>
-            <dd className={`font-display text-[2rem] font-bold ${color}`}>
-              {count.toLocaleString("en-US")}
-            </dd>
-          </div>
-        ))}
+        {counts.map(({ count, label, color, onShow }) => {
+          const shown = count.toLocaleString("en-US");
+          return (
+            <div key={label} className="flex flex-col-reverse justify-end gap-1">
+              <dt className="text-sm text-ink-muted">
+                {onShow === undefined ? (
+                  label
+                ) : (
+                  <Link
+                    to="/transactions"
+                    // Named for what it shows, with how many, among the page's links.
+                    aria-label={`${shown} ${label}`}
+                    onClick={onShow}
+                    className={`${drawnLineClass} rounded-sm bg-size-[0%_2px] pb-0.5 font-semibold hover:bg-size-[100%_2px]`}
+                  >
+                    {label} →
+                  </Link>
+                )}
+              </dt>
+              <dd className={`font-display text-[2rem] font-bold ${color}`}>{shown}</dd>
+            </div>
+          );
+        })}
       </dl>
-      <Link to="/transactions" className={`self-start ${cardLinkClass}`}>
-        See transactions →
-      </Link>
-    </section>
+    </Card>
   );
 }
 

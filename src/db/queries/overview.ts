@@ -273,6 +273,8 @@ export type AccountActivity = {
   name: string;
   type: string;
   identifier: string | null;
+  /** The currency it's set to be shown in, if any (see `currency`). */
+  display_currency: string | null;
   /** How many currencies its counted transactions in the period are in. */
   currencies: number;
 } & (
@@ -316,7 +318,7 @@ export const LIST_ACCOUNT_ACTIVITY = `${inPeriod("TRUE")},
     GROUP BY account_name
   ),
   shown AS (
-    SELECT account.name, account.type, account.identifier,
+    SELECT account.name, account.type, account.identifier, account.display_currency,
       coalesce(activity.currencies, 0) AS currencies,
       coalesce(
         account.display_currency,
@@ -328,7 +330,7 @@ export const LIST_ACCOUNT_ACTIVITY = `${inPeriod("TRUE")},
     FROM accounts AS account
     LEFT JOIN activity ON activity.account_name = account.name
   )
-  SELECT name, type, identifier, currencies, shown.currency,
+  SELECT name, type, identifier, display_currency, currencies, shown.currency,
     -- Null without a currency: money_in and money_out are amounts in several.
     money_in * 1.0 / pow(10, currency.stored_decimals) AS money_in,
     money_out * 1.0 / pow(10, currency.stored_decimals) AS money_out

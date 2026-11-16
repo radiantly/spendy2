@@ -278,23 +278,25 @@ describe("OverviewPage", () => {
       .toMatchTextContent("You spent 55% of what came in. +$1,163 net.");
   });
 
-  describe("transactions overview", () => {
-    const card = () => region("Transactions overview");
-    /** The number shown above `label` in the card. */
-    const count = (label: string) =>
-      card().getByText(label, { exact: true }).element().nextElementSibling!.textContent;
+  describe("at a glance", () => {
+    const card = () => region("At a glance");
 
     it("counts the uncategorized, and else those in other currencies", async () => {
       await opened();
 
       await expect
         .element(card())
-        .toMatchTextContent(
-          /^Transactions overview \(WIP\)uncategorized1foreign currency spends0See/,
-        );
+        .toMatchTextContent(/^At a glanceuncategorized →1foreign spends0$/);
+    });
+
+    it("links the uncategorized, and the foreign spends only when there are any", async () => {
+      await opened();
+      await expect.element(card()).toBeVisible();
+
       await expect
-        .element(card().getByRole("link", { name: "See transactions →" }))
+        .element(card().getByRole("link", { name: "1 uncategorized" }))
         .toHaveAttribute("href", "/transactions");
+      expect(card().getByRole("link").elements()).toHaveLength(1);
     });
 
     it("counts the transactions when none are uncategorized", async () => {
@@ -312,12 +314,13 @@ describe("OverviewPage", () => {
       // Café Sol, and Airport Taxi in USD.
       await expect
         .element(card())
-        .toMatchTextContent(
-          /^Transactions overview \(WIP\)transactions2foreign currency spends1See/,
-        );
+        .toMatchTextContent(/^At a glancetransactions2foreign spends →1$/);
+      await expect
+        .element(card().getByRole("link", { name: "1 foreign spends" }))
+        .toHaveAttribute("href", "/transactions");
     });
 
-    it("counts as not converted those in accounts shown in the currency picked", async () => {
+    it("counts as foreign spends those in accounts shown in the currency picked, converted or not", async () => {
       await opened(
         [
           DATA,
@@ -333,14 +336,18 @@ describe("OverviewPage", () => {
           }),
         ].join(";"),
       );
-      await expect.element(card()).toMatchTextContent("uncategorized1not converted1");
+      await expect
+        .element(card())
+        .toMatchTextContent(/uncategorized →1foreign spends →1$/);
 
       await userEvent.selectOptions(page.getByRole("combobox", { name: "Currency" }), "EUR");
 
-      // Café Sol's 24 and Paris Cab's 35; London Pub isn't converted.
+      // Café Sol's 24 and Paris Cab's 35; London Pub isn't converted, but
+      // it's a spend in another currency all the same.
       await expect.element(region("Spent")).toMatchTextContent("€59");
-      expect(count("transactions")).toBe("3");
-      expect(count("not converted")).toBe("1");
+      await expect
+        .element(card())
+        .toMatchTextContent(/^At a glancetransactions3foreign spends →2$/);
     });
   });
 
@@ -382,10 +389,6 @@ describe("OverviewPage", () => {
       const { top, height } = rect(asterisk());
       return rect(note()).top - (top + height * 0.53);
     };
-    const card = () => region("Transactions overview");
-    const count = (label: string) =>
-      card().getByText(label, { exact: true }).element().nextElementSibling!.textContent;
-
     it("counts them through the exchange rates of their days, and says so by the amount", async () => {
       serveRates(rates);
 
@@ -592,20 +595,6 @@ describe("OverviewPage", () => {
         .toHaveAccessibleDescription(
           "1 foreign currency transaction automatically converted, 1 left out (missing conversions)",
         );
-    });
-
-    it("counts them all as not converted, with the rates or without", async () => {
-      await opened(UNCONVERTED);
-      await expect.element(spent()).toMatchTextContent("$1,423*");
-      expect(count("not converted")).toBe("2");
-    });
-
-    it("still counts as not converted the ones the rates converted", async () => {
-      serveRates(rates);
-      await opened(UNCONVERTED);
-      await expect.element(spent()).toMatchTextContent("$1,439*");
-
-      expect(count("not converted")).toBe("2");
     });
 
     it("marks an amount the rates gave in Recent, and not one stored", async () => {
@@ -1176,7 +1165,7 @@ describe("OverviewPage", () => {
       const cashFlow = rect(region("Cash flow"));
       const chart = rect(region("Income vs. spending"));
       const accounts = rect(region("Accounts"));
-      const transactions = rect(region("Transactions overview"));
+      const transactions = rect(region("At a glance"));
       // Recent in the wide column under Where it went, the chart in the narrow one.
       expect(recent.left).toBe(where.left);
       expect(recent.top).toBeGreaterThan(where.bottom);
@@ -1212,7 +1201,7 @@ describe("OverviewPage", () => {
         "Where it went",
         "Accounts",
         "Recent",
-        "Transactions overview",
+        "At a glance",
       ];
       const tops = order.map(top);
       expect(tops).toEqual([...tops].sort((a, b) => a - b));

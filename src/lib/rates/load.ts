@@ -127,6 +127,23 @@ export function loadedRates(client: QueryClient, chunks: readonly ChunkRef[]): R
   );
 }
 
+/** Chunks named as a text that's the same whenever they are, whatever their order or repeats. */
+function namesOf(chunks: Iterable<ChunkRef>) {
+  const names = new Set<string>();
+  for (const { currency, key } of chunks) names.add(`${currency}-${key}`);
+  return [...names].sort().join(" ");
+}
+
+/**
+ * Which chunks `rates` has, as `useRatesProgress` names them: what read
+ * with them can tell when more have loaded since.
+ */
+export function ratesLoaded(rates: Rates): string {
+  return namesOf(
+    [...rates].flatMap(([currency, chunks]) => [...chunks.keys()].map((key) => ({ currency, key }))),
+  );
+}
+
 /** Which rates are loaded, or null while one is on its way. A string, to be the same while they are. */
 function progress(results: UseQueryResult<Float64Array>[]) {
   if (results.some((result) => result.fetchStatus === "fetching")) return null;
@@ -138,7 +155,8 @@ function progress(results: UseQueryResult<Float64Array>[]) {
  * that has got: null while any is on its way, and once none is, which of them
  * are loaded, as a text that is different whenever they are. So what read
  * the rates before they were loaded can read them again once, when they all
- * are, rather than as each arrives.
+ * are, rather than as each arrives: when this differs from the
+ * `ratesLoaded` of the rates it read.
  */
 export function useRatesProgress(chunks: readonly ChunkRef[]): string | null {
   const wanted = loadable(chunks);
@@ -147,9 +165,5 @@ export function useRatesProgress(chunks: readonly ChunkRef[]): string | null {
     combine: progress,
   });
   if (flags === null) return null;
-  return wanted
-    .filter((_, index) => flags[index] === "1")
-    .map(({ currency, key }) => `${currency}-${key}`)
-    .sort()
-    .join(" ");
+  return namesOf(wanted.filter((_, index) => flags[index] === "1"));
 }

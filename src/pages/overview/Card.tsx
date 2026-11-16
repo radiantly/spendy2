@@ -36,6 +36,17 @@ export function Card({ title, aside, className = "", children }: CardProps) {
   );
 }
 
+/**
+ * A link's line drawn in on hover, under its text. It's a background in its
+ * padding below the text: inline, that doesn't make the line taller. It
+ * grows from the left, and shrinks away to the right: only its width
+ * animates, so where it's held changes at once. Give it the line's size,
+ * hidden (`bg-size-[0%_…]`) and hovered (`hover:bg-size-[100%_…]`), and the
+ * padding it's drawn in.
+ */
+export const drawnLineClass =
+  "bg-[linear-gradient(currentColor,currentColor)] bg-right-bottom bg-no-repeat outline-none transition-[background-size] duration-200 ease-out hover:bg-left-bottom focus-visible:ring-3 focus-visible:ring-focus motion-reduce:transition-none";
+
 /** A link styled to sit in a card. */
 export const cardLinkClass =
   "text-sm font-semibold underline underline-offset-4 outline-none hover:text-ink-muted focus-visible:ring-3 focus-visible:ring-focus rounded-sm";

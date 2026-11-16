@@ -8,6 +8,7 @@ import {
   downloadDatabasePart,
   replaceDatabase,
 } from "../../api/database.ts";
+import { CHUNK_DAYS } from "../../../workers/currency/chunks.ts";
 import { Database } from "../../db/database.ts";
 import { GET_OVERVIEW_META } from "../../db/queries/overview.ts";
 import { LIST_CATEGORIES, LIST_TRANSACTIONS } from "../../db/queries/transactions.ts";
@@ -1882,6 +1883,95 @@ describe("switching pages", () => {
       await onOverview();
 
       expect(styleOf("Money out").transitionProperty).toBe("none");
+    });
+  });
+
+  describe("at a glance, linked to its transactions", () => {
+    /**
+     * Checking shows dollars: this month, groceries, a book and pounds spent
+     * and refunded, all but the groceries uncategorized; two months ago, an
+     * uncategorized taxi. Only the refund has its dollars stored: the pounds
+     * spent count through the exchange rates, when there are any. The Travel
+     * Card shows euros; the Wallet has no currency of its own, so only its
+     * dollars count with the dollars.
+     */
+    const GLANCE = `
+      INSERT INTO categories VALUES ('Groceries', NULL);
+      INSERT INTO categories VALUES ('Travel', NULL);
+      INSERT INTO accounts VALUES ('Checking', 'USD', 'Bank', NULL);
+      INSERT INTO accounts VALUES ('Travel Card', 'EUR', 'Card', NULL);
+      INSERT INTO accounts VALUES ('Wallet', NULL, 'Cash', NULL);
+      INSERT INTO sources (hash, remarks) VALUES (${SOURCE_HASH_SQL}, 'statement.csv');
+      INSERT INTO transactions (sort_key, id, source, account_name, amount, currency, counterparty, category, naive_date)
+      VALUES
+        (1, '${transactionId(1)}', ${SOURCE_HASH_SQL}, 'Checking', -4620, 'USD', 'Corner Market', 'Groceries', '${today()}'),
+        (2, '${transactionId(2)}', ${SOURCE_HASH_SQL}, 'Checking', -1000, 'GBP', 'London Pub', NULL, '${today()}'),
+        (3, '${transactionId(3)}', ${SOURCE_HASH_SQL}, 'Checking', 300, 'GBP', 'Pub Refund', 'Groceries', '${today()}'),
+        (4, '${transactionId(4)}', ${SOURCE_HASH_SQL}, 'Checking', -1200, 'USD', 'Bookshop', NULL, '${today()}'),
+        (5, '${transactionId(5)}', ${SOURCE_HASH_SQL}, 'Checking', -700, 'USD', 'Old Taxi', NULL, '${addMonths(today(), -2)}'),
+        (6, '${transactionId(6)}', ${SOURCE_HASH_SQL}, 'Travel Card', -2000, 'EUR', 'Café Sol', NULL, '${today()}'),
+        (7, '${transactionId(7)}', ${SOURCE_HASH_SQL}, 'Wallet', -500, 'USD', 'Street Food', NULL, '${today()}'),
+        (8, '${transactionId(8)}', ${SOURCE_HASH_SQL}, 'Wallet', -800, 'EUR', 'Bakery', NULL, '${today()}');
+      INSERT INTO conversions VALUES ('${transactionId(3)}', 'USD', 381)
+    `;
+    /** Every day, a euro bought 1.25 dollars and 0.8 pounds: 10 pounds is 15.625 dollars. */
+    const rates = (path: string) => {
+      const rate = path.startsWith("/USD-") ? 1.25 : path.startsWith("/GBP-") ? 0.8 : undefined;
+      return rate === undefined ? undefined : chunkOf(...Array<number>(CHUNK_DAYS).fill(rate));
+    };
+    const link = (name: string) => page.getByRole("link", { name });
+    const counterparties = () => columnTexts(COUNTERPARTY).toSorted();
+
+    async function onOverview() {
+      await loggedIn(await storedDatabase(GLANCE));
+      await renderApp("/");
+      await expect.element(link("3 uncategorized")).toBeVisible();
+    }
+
+    it("opens the uncategorized transactions the overview counts", async () => {
+      await onOverview();
+
+      await userEvent.click(link("3 uncategorized"));
+
+      await expect.poll(counterparties).toEqual(["Bookshop", "London Pub", "Street Food"]);
+      await expect.element(tab("Transactions")).toHaveAttribute("aria-current", "page");
+    });
+
+    it("keeps the overview's period for the uncategorized", async () => {
+      await onOverview();
+      await showAllTime();
+
+      await userEvent.click(link("4 uncategorized"));
+
+      await expect
+        .poll(counterparties)
+        .toEqual(["Bookshop", "London Pub", "Old Taxi", "Street Food"]);
+    });
+
+    it("opens the foreign spends the overview counts", async () => {
+      await onOverview();
+
+      await userEvent.click(link("1 foreign spends"));
+
+      await expect.poll(counterparties).toEqual(["London Pub"]);
+    });
+
+    it("shows the overview again after the spends it counted through the rates are deleted", async () => {
+      serveRates(rates);
+      await onOverview();
+      // Corner Market, Bookshop, Street Food, and London Pub's 15.63.
+      await expect.element(page.getByRole("region", { name: "Spent" })).toMatchTextContent("$79");
+      await userEvent.click(link("1 foreign spends"));
+      await expect.poll(counterparties).toEqual(["London Pub"]);
+      await focusGrid("London Pub");
+      await userEvent.click(page.getByRole("button", { name: "Delete selected rows" }));
+      await expect.poll(counterparties).toEqual([]);
+
+      await userEvent.click(tab("Overview"));
+
+      await expect
+        .element(page.getByRole("region", { name: "At a glance" }))
+        .toMatchTextContent(/foreign spends0$/);
     });
   });
 });

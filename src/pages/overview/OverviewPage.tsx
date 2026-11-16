@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { keepPreviousData, usePrefetchQuery, useQuery } from "@tanstack/react-query";
 import { useOpenDatabase } from "../../db/useDatabase.ts";
 import { useRatesProgress } from "../../lib/rates/load.ts";
@@ -11,7 +11,12 @@ import IncomeSpendingCard from "./IncomeSpendingCard.tsx";
 import { overviewCurrency, overviewQuery } from "./loadOverview.ts";
 import { formatDay, localDate, today, type PeriodChoice } from "../../lib/period.ts";
 import { useSharedView } from "../shell/sharedView.ts";
-import { flowView, type Flow } from "../transactions/view.ts";
+import {
+  flowView,
+  foreignSpendsView,
+  uncategorizedView,
+  type TransactionsView,
+} from "../transactions/view.ts";
 import PeriodPicker from "./PeriodPicker.tsx";
 import RecentCard from "./RecentCard.tsx";
 import SpentCard from "./SpentCard.tsx";
@@ -30,36 +35,30 @@ const loading = (
 /**
  * The overview of the period the database's pages share (see SharedView):
  * picking another here filters the transactions' dates to it too. Its
- * money in and out link to the transactions behind them (see `flowView`).
+ * figures link to the transactions behind them (see `flowView`).
  */
 function OverviewPage() {
   const { period, setPeriod, setTransactionsView } = useSharedView();
   if (period === null) return loading;
   return (
-    <Overview
-      choice={period}
-      onChoiceChange={setPeriod}
-      onShowFlow={(flow, currency) => setTransactionsView(flowView(flow, period, currency))}
-    />
+    <Overview choice={period} onChoiceChange={setPeriod} onShowView={setTransactionsView} />
   );
 }
 
 function Overview({
   choice,
   onChoiceChange: setChoice,
-  onShowFlow,
+  onShowView,
 }: {
   choice: PeriodChoice;
   onChoiceChange: (choice: PeriodChoice) => void;
-  /** Shows `flow`'s transactions in `currency`. */
-  onShowFlow: (flow: Exclude<Flow, "all">, currency: string) => void;
+  /** Shows the transactions as `view` has them, as a link to them is followed. */
+  onShowView: (view: TransactionsView) => void;
 }) {
   const { database } = useOpenDatabase();
   // Null: the most used.
   const [currency, setCurrency] = useState<string | null>(null);
-  // Which exchange rates the overview shown was read with: none, to start with.
-  const [ratesLoaded, setRatesLoaded] = useState("");
-  const query = overviewQuery(database, choice, currency, today(), ratesLoaded);
+  const query = overviewQuery(database, choice, currency, today());
   // Started while rendering, so it loads while the page is hidden too: its
   // effects, where useQuery would start it, only run once it's shown.
   usePrefetchQuery(query);
@@ -69,15 +68,29 @@ function Overview({
     data: overview,
     isPending,
     isError,
+    isFetching,
+    isPlaceholderData,
+    refetch,
   } = useQuery({
     ...query,
     placeholderData: keepPreviousData,
   });
   // The rates it could count transactions through are loaded once it's
   // shown, and it's read again with them once they all are, or as many as
-  // will be: it never waits for them, and stays as it is if none come.
+  // will be: it never waits for them, and stays as it is if none come. Only
+  // the overview of what's picked, read and not being read again, is
+  // compared: one kept up from before is another's, and one being read
+  // gets whichever rates have loaded by then.
   const ratesNow = useRatesProgress(overview?.rateChunks ?? []);
-  if (ratesNow !== null && ratesNow !== ratesLoaded) setRatesLoaded(ratesNow);
+  const readWithFewerRates =
+    overview != null &&
+    !isPlaceholderData &&
+    !isFetching &&
+    ratesNow !== null &&
+    ratesNow !== overview.ratesRead;
+  useEffect(() => {
+    if (readWithFewerRates) void refetch();
+  }, [readWithFewerRates, refetch]);
 
   if (isError)
     return (
@@ -138,12 +151,21 @@ function Overview({
           <CashFlowCard
             overview={overview}
             // In the currency its figures are in.
-            onShowFlow={(flow) => onShowFlow(flow, overview.currency)}
+            onShowFlow={(flow) => onShowView(flowView(flow, choice, overview.currency))}
             className="order-2 lg:order-none"
           />
           <IncomeSpendingCard overview={overview} className="order-3 lg:order-none" />
           <AccountsCard overview={overview} className="order-5 lg:order-none" />
-          <TransactionsOverviewCard overview={overview} className="order-7 lg:order-none" />
+          <TransactionsOverviewCard
+            overview={overview}
+            onShowUncategorized={() =>
+              onShowView(uncategorizedView(choice, overview.currency, overview.categoryNames))
+            }
+            onShowForeignSpends={() =>
+              onShowView(foreignSpendsView(choice, overview.currency, overview.accounts))
+            }
+            className="order-7 lg:order-none"
+          />
         </div>
       </div>
 

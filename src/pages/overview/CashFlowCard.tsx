@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { formatMoney } from "../../lib/money.ts";
 import type { Flow } from "../transactions/view.ts";
+import { drawnLineClass } from "./Card.tsx";
 import type { Overview } from "./loadOverview.ts";
 import { percent } from "./shape.ts";
 
@@ -39,16 +40,12 @@ function CashFlowCard({
             <div key={label} className="flex flex-col gap-1">
               <dt className="text-sm text-white/85">{label}</dt>
               <dd className="font-display text-[2rem] font-bold tracking-tight">
-                {/* Its line drawn in on hover is in its padding below the
-                    text: inline, that doesn't make the card taller. It grows
-                    from the left, and shrinks away to the right: only its
-                    width animates, so where it's held changes at once. */}
                 <Link
                   to="/transactions"
                   // Named for what it shows, not just the amount, among the page's links.
                   aria-label={`${label}: ${shown}`}
                   onClick={() => onShowFlow(flow)}
-                  className="bg-[linear-gradient(currentColor,currentColor)] bg-size-[0%_3px] bg-right-bottom bg-no-repeat pb-[7px] outline-none transition-[background-size] duration-200 ease-out hover:bg-size-[100%_3px] hover:bg-left-bottom focus-visible:ring-3 focus-visible:ring-focus motion-reduce:transition-none"
+                  className={`${drawnLineClass} bg-size-[0%_3px] pb-[7px] hover:bg-size-[100%_3px]`}
                 >
                   {shown}
                 </Link>
