@@ -135,6 +135,11 @@ export default defineConfig({
         // Same as vite.config.ts, minus the Cloudflare plugin.
         plugins: [react(), tailwindcss(), babel({ presets: [reactCompilerPreset()] })],
         worker: { format: "es" },
+        // Tests only reach react-dom/client through vitest-browser-react,
+        // which the dependency scan skips, so Vite finds it mid-run and
+        // reloads the tests. On a cold cache (as in CI) the reload breaks
+        // dynamic imports of pre-bundled deps and stalls the files after it.
+        optimizeDeps: { include: ["react-dom/client"] },
         test: {
           name: "browser",
           include: ["src/**/*.test.{ts,tsx}"],

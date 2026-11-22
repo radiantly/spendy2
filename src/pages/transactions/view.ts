@@ -154,7 +154,9 @@ export function foreignSpendsView(
     dates,
     flow: "out",
     hiddenAccounts: new Set(
-      accounts.filter(({ display_currency }) => display_currency !== currency).map(({ name }) => name),
+      accounts
+        .filter(({ display_currency }) => display_currency !== currency)
+        .map(({ name }) => name),
     ),
     currencies: { kind: "hidden", codes: new Set([currency]) },
     sort: { column: "amount", direction: "descending" },

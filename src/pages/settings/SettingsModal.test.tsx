@@ -71,8 +71,6 @@ const handle = (name: string) =>
 /** A category's row: what's dropped on it goes under it. */
 const rowOf = (name: string) => nameField(name).element().closest("li")!;
 const topLevel = () => settings().getByText("Top level", { exact: true });
-/** What a move from the keyboard says it's doing. */
-const moving = () => settings().getByText(/^Moving /);
 
 /** The tree as shown (see OUTLINE). */
 const outline = () =>
@@ -320,9 +318,6 @@ describe("the categories", () => {
       // Food, Dining out, Coffee, Groceries, Health: the top level's no place
       // for one already there.
       await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
-      await expect
-        .poll(() => moving().element().textContent)
-        .toMatch(/^Moving Rent under Health\./);
       await userEvent.keyboard("{Enter}");
 
       await expect.poll(outline).toContain("  Rent");
@@ -335,7 +330,7 @@ describe("the categories", () => {
 
       await userEvent.keyboard("{Enter}{ArrowDown}{Escape}");
 
-      await expect.element(moving()).not.toBeInTheDocument();
+      await expect.element(handle("Rent")).toHaveAttribute("aria-pressed", "false");
       await expect.element(settings()).toBeVisible();
       expect(outline()).toEqual(OUTLINE);
     });

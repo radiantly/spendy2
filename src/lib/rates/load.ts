@@ -140,7 +140,9 @@ function namesOf(chunks: Iterable<ChunkRef>) {
  */
 export function ratesLoaded(rates: Rates): string {
   return namesOf(
-    [...rates].flatMap(([currency, chunks]) => [...chunks.keys()].map((key) => ({ currency, key }))),
+    [...rates].flatMap(([currency, chunks]) =>
+      [...chunks.keys()].map((key) => ({ currency, key })),
+    ),
   );
 }
 

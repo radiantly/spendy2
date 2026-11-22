@@ -265,6 +265,8 @@ describe("useRates", () => {
       const { result } = await renderRates("XTS-5", "USD-5");
 
       await expect.poll(() => statusOf("XTS-5")).toBe("success");
+      // Its only answer has a body to read, so it can finish after XTS's 404s.
+      await expect.poll(() => statusOf("USD-5")).toBe("success");
       expect(asked.toSorted()).toEqual(["/USD-5", "/XTS-2", "/XTS-3", "/XTS-4", "/XTS-5"]);
       expect(rateOf(result.current, "XTS", KEY_5)).toBeUndefined();
       expect(rateOf(result.current, "USD", KEY_5)).toBe(1.15);

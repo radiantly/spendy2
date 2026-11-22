@@ -336,9 +336,7 @@ describe("OverviewPage", () => {
           }),
         ].join(";"),
       );
-      await expect
-        .element(card())
-        .toMatchTextContent(/uncategorized →1foreign spends →1$/);
+      await expect.element(card()).toMatchTextContent(/uncategorized →1foreign spends →1$/);
 
       await userEvent.selectOptions(page.getByRole("combobox", { name: "Currency" }), "EUR");
 

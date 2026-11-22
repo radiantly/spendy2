@@ -40,9 +40,7 @@ const loading = (
 function OverviewPage() {
   const { period, setPeriod, setTransactionsView } = useSharedView();
   if (period === null) return loading;
-  return (
-    <Overview choice={period} onChoiceChange={setPeriod} onShowView={setTransactionsView} />
-  );
+  return <Overview choice={period} onChoiceChange={setPeriod} onShowView={setTransactionsView} />;
 }
 
 function Overview({
