@@ -5,6 +5,7 @@ import {
   percent,
   spendingByTopCategory,
   topCategoryOf,
+  categoriesUnder,
 } from "./shape.ts";
 
 const CATEGORIES = [
@@ -117,6 +118,15 @@ describe("topCategoryOf", () => {
     expect(top("Coffee")).toBe("Food");
     expect(top("Food")).toBe("Food");
     expect(top("Unknown")).toBe("Unknown");
+  });
+});
+
+describe("categoriesUnder", () => {
+  it("is the category and those under it at any depth", () => {
+    const under = categoriesUnder(CATEGORIES);
+    expect(under("Food")).toEqual(["Food", "Groceries", "Dining out", "Coffee"]);
+    expect(under("Dining out")).toEqual(["Dining out", "Coffee"]);
+    expect(under("Health")).toEqual(["Health"]);
   });
 });
 

@@ -14,6 +14,7 @@ import { useSharedView } from "../shell/sharedView.ts";
 import {
   flowView,
   foreignSpendsView,
+  spendingView,
   uncategorizedView,
   type TransactionsView,
 } from "../transactions/view.ts";
@@ -142,7 +143,13 @@ function Overview({
             onCurrencyChange={setCurrency}
             className="order-1 lg:order-none"
           />
-          <CategoriesCard overview={overview} className="order-4 lg:order-none" />
+          <CategoriesCard
+            overview={overview}
+            onShowSpending={(shown) =>
+              onShowView(spendingView(shown, choice, overview.currency, overview.categoryNames))
+            }
+            className="order-4 lg:order-none"
+          />
           <RecentCard overview={overview} className="order-6 lg:order-none" />
         </div>
         <div className="contents lg:flex lg:flex-col lg:gap-4">

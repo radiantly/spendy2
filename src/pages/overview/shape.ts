@@ -48,6 +48,17 @@ export function topCategoryOf(categories: readonly CategoryParent[]) {
   return (name: string) => ancestorsOf(name).at(-1) ?? name;
 }
 
+/** `name` and every category under it, at any depth: those its spending counts. */
+export function categoriesUnder(categories: readonly CategoryParent[]) {
+  const ancestorsOf = ancestry(categories);
+  return (name: string) => [
+    name,
+    ...categories
+      .map((category) => category.name)
+      .filter((category) => ancestorsOf(category).includes(name)),
+  ];
+}
+
 type Spending = { name: string | null; spent: number };
 
 /** Most first, with a null name (no category, or no subcategory) last, however big. */

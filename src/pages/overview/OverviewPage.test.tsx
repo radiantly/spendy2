@@ -671,6 +671,46 @@ describe("OverviewPage", () => {
       await expect.element(subs.nth(1)).toMatchTextContent("Dining out$18");
     });
 
+    it("opens and closes a category clicked anywhere on its row but its name", async () => {
+      await opened();
+      const card = region("Where it went");
+      const food = card.getByRole("button", { name: "Food subcategories" });
+
+      await userEvent.click(card.getByText("$65", { exact: true }));
+      await expect.element(food).toHaveAttribute("aria-expanded", "true");
+
+      await userEvent.click(card.getByText("5%", { exact: true }));
+      await expect.element(food).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("links each category's name, without opening it", async () => {
+      await opened();
+      const card = region("Where it went");
+      const food = card.getByRole("link", { name: "Food: $65" });
+      await expect.element(food).toHaveAttribute("href", "/transactions");
+      await expect
+        .element(card.getByRole("link", { name: "Uncategorized: $32" }))
+        .toHaveAttribute("href", "/transactions");
+      // Held on to: the overview is hidden once the link's followed.
+      const toggle = card.getByRole("button", { name: "Food subcategories" }).element();
+
+      await userEvent.click(food);
+
+      await expect
+        .element(page.getByRole("link", { name: "Transactions" }))
+        .toHaveAttribute("aria-current", "page");
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("links each subcategory's name", async () => {
+      await opened();
+      await userEvent.click(region("Where it went").getByRole("button", { name: /Food/ }));
+
+      await expect
+        .element(region("Where it went").getByRole("link", { name: "Groceries in Food: $46" }))
+        .toHaveAttribute("href", "/transactions");
+    });
+
     it("lists spending on a category itself as uncategorized, last", async () => {
       await opened(
         [DATA, insert(15, "2026-10-02", "Rewards Card", -60, "Big Box", "Food")].join(";"),

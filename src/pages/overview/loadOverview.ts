@@ -39,6 +39,7 @@ import {
   type PeriodChoice,
 } from "../../lib/period.ts";
 import {
+  categoriesUnder,
   cumulativeSpending,
   monthlyTotals,
   spendingByTopCategory,
@@ -69,6 +70,8 @@ export type Overview = {
   categories: TopCategorySpending[];
   /** The top-level category a category is in, or itself. */
   topCategoryOf: (category: string) => string;
+  /** A category and every one under it, at any depth: those its spending counts. */
+  categoriesUnder: (category: string) => string[];
   /** Every category's name, as the categories table spells it. */
   categoryNames: string[];
   accounts: AccountActivity[];
@@ -205,6 +208,7 @@ export async function loadOverview(
     cumulative: cumulativeSpending(daily, period, today),
     categories: spendingByTopCategory(spending, parents),
     topCategoryOf: topCategoryOf(parents),
+    categoriesUnder: categoriesUnder(parents),
     categoryNames: parents.map(({ name }) => name),
     accounts,
     months: monthlyTotals(monthly, months).map((totals) => ({

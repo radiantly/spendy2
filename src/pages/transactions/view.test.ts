@@ -10,6 +10,7 @@ import {
   hiddenAmong,
   shownRows,
   sortOrder,
+  spendingView,
   viewHidden,
   withArrived,
   withCategoryRenamed,
@@ -934,6 +935,30 @@ describe("flowView", () => {
       currencies: { kind: "shown", codes: new Set(["USD"]) },
       currencyByAccount: true,
     });
+  });
+});
+
+describe("spendingView", () => {
+  const categories = ["Food", "Groceries", "Rent"];
+
+  it("shows money out in the categories, largest first, only in the currency, by account", () => {
+    const view = spendingView(new Set(["Food", "Groceries"]), { kind: "last-month" }, "USD", categories);
+
+    expect(view).toEqual({
+      ...DEFAULT_VIEW,
+      dates: { kind: "last-month" },
+      flow: "out",
+      sort: { column: "amount", direction: "descending" },
+      currencies: { kind: "shown", codes: new Set(["USD"]) },
+      currencyByAccount: true,
+      hiddenCategories: new Set([null, "Rent"]),
+    });
+  });
+
+  it("shows those without a category by hiding every category", () => {
+    const view = spendingView(new Set([null]), { kind: "all" }, "USD", categories);
+
+    expect(view.hiddenCategories).toEqual(new Set(categories));
   });
 });
 

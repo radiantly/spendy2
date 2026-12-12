@@ -1974,6 +1974,90 @@ describe("switching pages", () => {
         .toMatchTextContent(/foreign spends0$/);
     });
   });
+
+  describe("where it went, linked to its transactions", () => {
+    /**
+     * Food has Groceries and Dining out under it, Coffee under Dining out.
+     * This month: groceries, a coffee, a spend on Food itself, a groceries
+     * refund, the rent and an uncategorized book; two months ago, groceries.
+     */
+    const WHERE = `
+      INSERT INTO categories VALUES ('Food', NULL);
+      INSERT INTO categories VALUES ('Groceries', 'Food');
+      INSERT INTO categories VALUES ('Dining out', 'Food');
+      INSERT INTO categories VALUES ('Coffee', 'Dining out');
+      INSERT INTO categories VALUES ('Rent', NULL);
+      INSERT INTO accounts VALUES ('Checking', 'USD', 'Bank', NULL);
+      INSERT INTO sources (hash, remarks) VALUES (${SOURCE_HASH_SQL}, 'statement.csv');
+      INSERT INTO transactions (sort_key, id, source, account_name, amount, currency, counterparty, category, naive_date)
+      VALUES
+        (1, '${transactionId(1)}', ${SOURCE_HASH_SQL}, 'Checking', -4620, 'USD', 'Corner Market', 'Groceries', '${today()}'),
+        (2, '${transactionId(2)}', ${SOURCE_HASH_SQL}, 'Checking', -1840, 'USD', 'Café Lumen', 'Coffee', '${today()}'),
+        (3, '${transactionId(3)}', ${SOURCE_HASH_SQL}, 'Checking', -6000, 'USD', 'Big Box', 'Food', '${today()}'),
+        (4, '${transactionId(4)}', ${SOURCE_HASH_SQL}, 'Checking', 500, 'USD', 'Market Refund', 'Groceries', '${today()}'),
+        (5, '${transactionId(5)}', ${SOURCE_HASH_SQL}, 'Checking', -130000, 'USD', 'Landlord', 'Rent', '${today()}'),
+        (6, '${transactionId(6)}', ${SOURCE_HASH_SQL}, 'Checking', -1200, 'USD', 'Bookshop', NULL, '${today()}'),
+        (7, '${transactionId(7)}', ${SOURCE_HASH_SQL}, 'Checking', -1000, 'USD', 'Old Market', 'Groceries', '${addMonths(today(), -2)}')
+    `;
+    const card = () => page.getByRole("region", { name: "Where it went" });
+    const link = (name: string) => card().getByRole("link", { name: new RegExp(`^${name}: `) });
+    const counterparties = () => columnTexts(COUNTERPARTY);
+
+    async function onOverview() {
+      await loggedIn(await storedDatabase(WHERE));
+      await renderApp("/");
+      await expect.element(link("Food")).toBeVisible();
+    }
+
+    async function openFood() {
+      await userEvent.click(card().getByRole("button", { name: "Food subcategories" }));
+    }
+
+    it("opens the spending on a category and those under it, the largest first", async () => {
+      await onOverview();
+
+      await userEvent.click(link("Food"));
+
+      await expect.poll(counterparties).toEqual(["Big Box", "Corner Market", "Café Lumen"]);
+      await expect.element(tab("Transactions")).toHaveAttribute("aria-current", "page");
+    });
+
+    it("opens the spending without a category", async () => {
+      await onOverview();
+
+      await userEvent.click(link("Uncategorized"));
+
+      await expect.poll(counterparties).toEqual(["Bookshop"]);
+    });
+
+    it("opens the spending on a subcategory and those under it", async () => {
+      await onOverview();
+      await openFood();
+
+      await userEvent.click(link("Dining out in Food"));
+
+      await expect.poll(counterparties).toEqual(["Café Lumen"]);
+    });
+
+    it("opens the spending on a category itself, without its subcategories'", async () => {
+      await onOverview();
+      await openFood();
+
+      await userEvent.click(link("Uncategorized in Food"));
+
+      await expect.poll(counterparties).toEqual(["Big Box"]);
+    });
+
+    it("keeps the overview's period", async () => {
+      await onOverview();
+      await showAllTime();
+      await openFood();
+
+      await userEvent.click(link("Groceries in Food"));
+
+      await expect.poll(counterparties).toEqual(["Corner Market", "Old Market"]);
+    });
+  });
 });
 
 describe("a version saved elsewhere", () => {

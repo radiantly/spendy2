@@ -138,6 +138,25 @@ export function uncategorizedView(
 }
 
 /**
+ * The transactions behind the overview's spending on `shown` categories (null:
+ * without one) over `dates`, in `currency`: money out set to one of them,
+ * counted and sorted as `flowView` has it. Every other of `categories` (as
+ * listed) is hidden, and those without one unless shown, so a category
+ * added later shows too.
+ */
+export function spendingView(
+  shown: ReadonlySet<string | null>,
+  dates: PeriodChoice,
+  currency: string,
+  categories: readonly string[],
+): TransactionsView {
+  return {
+    ...flowView("out", dates, currency),
+    hiddenCategories: new Set([null, ...categories].filter((category) => !shown.has(category))),
+  };
+}
+
+/**
  * The overview's foreign currency spends over `dates`, in `currency`: money
  * out in other currencies, in the accounts shown in it, the largest first.
  * Those are the transactions in its overview in another currency: the other
