@@ -47,15 +47,18 @@ import TransactionsTable, {
   type TransactionChange,
 } from "./TransactionsTable.tsx";
 import {
+  anyFiltered,
   filterValues,
   shownRows,
   sortOrder,
   viewHidden,
   withArrived,
+  withFiltersReset,
   withHidden,
   type Hidden,
   type TransactionsView,
 } from "./view.ts";
+import { categoryTree, listedValues } from "./categoryTree.ts";
 
 /** The message of an error a write rejected with. */
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -166,6 +169,17 @@ function TransactionsPage() {
   const { rows, numbers } = shownRows(loaded.rows, current.order, current.hidden, loaded.removed);
   const transactions = existing(loaded);
   const values = filterValues(transactions, viewNames);
+  // As the columns' filters list them.
+  const filtered = anyFiltered(
+    view,
+    {
+      accounts,
+      categories: listedValues(categoryTree(loaded.categories), values.categories),
+      currencies: values.currencies,
+    },
+    values.latest,
+    today(),
+  );
 
   /** The transaction with `id`, as it's been read or changed since. */
   const transactionOf = (id: string) => loaded.rows[loaded.positions.get(id)!]!;
@@ -379,7 +393,12 @@ function TransactionsPage() {
             mark,
             unmark,
             exists,
-            render: (actions) => <ActionBar {...actions} />,
+            render: (actions) => (
+              <ActionBar
+                {...actions}
+                resetFilters={filtered ? () => setView(withFiltersReset(view)) : null}
+              />
+            ),
           }}
         />
       )}

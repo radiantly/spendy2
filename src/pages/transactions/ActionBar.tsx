@@ -7,6 +7,7 @@ import {
   TbArrowsLeftRight,
   TbCheck,
   TbFileIsr,
+  TbFilterOff,
   TbRowInsertBottom,
   TbRowInsertTop,
   TbSearch,
@@ -316,7 +317,9 @@ function confirmLabel({ kind, picked }: PickingActions) {
  * go from one cell it's found in to the next, undo and redo, and actions on
  * the selected rows. Marking as a duplicate or a transfer
  * turns those two buttons into cancel and confirm while the row to mark
- * against is picked.
+ * against is picked. While the transactions are filtered, `resetFilters`
+ * shows them as they are to begin with (see `withFiltersReset`): its button
+ * floats left of the pill, on screens wide enough for it there.
  */
 function ActionBar({
   undo,
@@ -330,77 +333,101 @@ function ActionBar({
   unmarkTransfer,
   picking,
   search,
-}: TableActions) {
+  resetFilters,
+}: TableActions & { resetFilters: (() => void) | null }) {
   const tooltips = useTooltips();
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4">
-      {/* As tall as the header's tabs. */}
-      <div className="pointer-events-auto flex items-center rounded-full border border-line bg-surface p-1 shadow-lg">
-        <SearchField search={search} tooltips={tooltips} />
-        <IconButton label="Previous match" action={search.previous} tooltips={tooltips}>
-          <TbArrowUp />
-        </IconButton>
-        <IconButton label="Next match" action={search.next} tooltips={tooltips}>
-          <TbArrowDown />
-        </IconButton>
-        <Divider />
-        <IconButton label="Undo" action={undo} tooltips={tooltips}>
-          <TbArrowBackUp />
-        </IconButton>
-        <IconButton label="Redo" action={redo} tooltips={tooltips}>
-          <TbArrowForwardUp />
-        </IconButton>
-        <Divider />
-        <IconButton label="Add row above" action={addAbove} tooltips={tooltips}>
-          <TbRowInsertTop />
-        </IconButton>
-        <IconButton label="Add row below" action={addBelow} tooltips={tooltips}>
-          <TbRowInsertBottom />
-        </IconButton>
-        <IconButton label="Delete selected rows" action={deleteRows} tooltips={tooltips}>
-          <TbTrash />
-        </IconButton>
-        <Divider />
-        {/* In the same places, so a tooltip shown stays on its button. */}
-        {picking ? (
-          <>
-            <IconButton
-              label={`Cancel marking as ${picking.kind}`}
-              action={picking.cancel}
-              tooltips={tooltips}
+      {/* Held at the pill's left edge, so the pill stays in the middle. */}
+      <div className="relative">
+        {/* A pill of its own, as the bar's, as tall. The bar is always as
+            wide (its search field is a set width): there's room for it on
+            its left on screens this wide. */}
+        {resetFilters && (
+          <div className="pointer-events-auto absolute inset-y-0 right-full mr-2 hidden items-center rounded-full border border-line bg-surface p-1 shadow-lg min-[60rem]:flex">
+            <button
+              type="button"
+              onClick={resetFilters}
+              // As the bar's buttons do, so the grid's selection and keys carry on.
+              onMouseDown={(event) => event.preventDefault()}
+              className="group cursor-default outline-none"
             >
-              <TbX />
-            </IconButton>
-            <IconButton
-              label={confirmLabel(picking)}
-              action={picking.picked?.mark ?? null}
-              tooltips={tooltips}
-            >
-              <TbCheck />
-            </IconButton>
-          </>
-        ) : (
-          <>
-            <IconButton
-              label={unmarkDuplicate ? "Unmark as duplicate" : "Mark as duplicate"}
-              action={unmarkDuplicate ?? markDuplicate}
-              tooltips={tooltips}
-            >
-              <Slashed slashed={unmarkDuplicate !== null}>
-                <TbFileIsr />
-              </Slashed>
-            </IconButton>
-            <IconButton
-              label={unmarkTransfer ? "Unmark as transfer" : "Mark as transfer"}
-              action={unmarkTransfer ?? markTransfer}
-              tooltips={tooltips}
-            >
-              <Slashed slashed={unmarkTransfer !== null}>
-                <TbArrowsLeftRight />
-              </Slashed>
-            </IconButton>
-          </>
+              {/* Its look, as the bar's buttons'. */}
+              <span className="flex h-9 items-center gap-1.5 rounded-full pr-3.5 pl-2.5 text-sm whitespace-nowrap text-ink-muted group-hover:bg-field group-hover:text-ink group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-focus">
+                <TbFilterOff aria-hidden className="text-xl" />
+                Reset filters
+              </span>
+            </button>
+          </div>
         )}
+        {/* As tall as the header's tabs. */}
+        <div className="pointer-events-auto flex items-center rounded-full border border-line bg-surface p-1 shadow-lg">
+          <SearchField search={search} tooltips={tooltips} />
+          <IconButton label="Previous match" action={search.previous} tooltips={tooltips}>
+            <TbArrowUp />
+          </IconButton>
+          <IconButton label="Next match" action={search.next} tooltips={tooltips}>
+            <TbArrowDown />
+          </IconButton>
+          <Divider />
+          <IconButton label="Undo" action={undo} tooltips={tooltips}>
+            <TbArrowBackUp />
+          </IconButton>
+          <IconButton label="Redo" action={redo} tooltips={tooltips}>
+            <TbArrowForwardUp />
+          </IconButton>
+          <Divider />
+          <IconButton label="Add row above" action={addAbove} tooltips={tooltips}>
+            <TbRowInsertTop />
+          </IconButton>
+          <IconButton label="Add row below" action={addBelow} tooltips={tooltips}>
+            <TbRowInsertBottom />
+          </IconButton>
+          <IconButton label="Delete selected rows" action={deleteRows} tooltips={tooltips}>
+            <TbTrash />
+          </IconButton>
+          <Divider />
+          {/* In the same places, so a tooltip shown stays on its button. */}
+          {picking ? (
+            <>
+              <IconButton
+                label={`Cancel marking as ${picking.kind}`}
+                action={picking.cancel}
+                tooltips={tooltips}
+              >
+                <TbX />
+              </IconButton>
+              <IconButton
+                label={confirmLabel(picking)}
+                action={picking.picked?.mark ?? null}
+                tooltips={tooltips}
+              >
+                <TbCheck />
+              </IconButton>
+            </>
+          ) : (
+            <>
+              <IconButton
+                label={unmarkDuplicate ? "Unmark as duplicate" : "Mark as duplicate"}
+                action={unmarkDuplicate ?? markDuplicate}
+                tooltips={tooltips}
+              >
+                <Slashed slashed={unmarkDuplicate !== null}>
+                  <TbFileIsr />
+                </Slashed>
+              </IconButton>
+              <IconButton
+                label={unmarkTransfer ? "Unmark as transfer" : "Mark as transfer"}
+                action={unmarkTransfer ?? markTransfer}
+                tooltips={tooltips}
+              >
+                <Slashed slashed={unmarkTransfer !== null}>
+                  <TbArrowsLeftRight />
+                </Slashed>
+              </IconButton>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

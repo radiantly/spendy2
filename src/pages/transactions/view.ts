@@ -95,6 +95,79 @@ export const DEFAULT_VIEW: TransactionsView = {
   showTransfers: false,
 };
 
+/** Whether a filter by `values` hides any of them. */
+export function hidesAny<T>(values: readonly T[], hidden: ReadonlySet<T>) {
+  return values.some((value) => hidden.has(value));
+}
+
+/**
+ * Whether each column's filter filters, as its header shows it. A filter by
+ * a list of values only does while it hides one listed (see FilterLists):
+ * whatever else it keeps hidden hides nothing there is.
+ */
+export const filters = {
+  date: (view: TransactionsView) => view.dates.kind !== "all",
+  account: (view: TransactionsView, accounts: readonly string[]) =>
+    hidesAny(accounts, view.hiddenAccounts),
+  category: (view: TransactionsView, categories: readonly (string | null)[]) =>
+    hidesAny(categories, view.hiddenCategories),
+  amount: (view: TransactionsView, currencies: readonly string[]) =>
+    view.flow !== "all" || hiddenAmong(view.currencies, currencies).size > 0,
+};
+
+/** What the filters by a list of values list, to check or uncheck. */
+export type FilterLists = {
+  /** Every account, as listed. */
+  accounts: readonly string[];
+  /** As the category filter lists them (see `listedValues`). */
+  categories: readonly (string | null)[];
+  currencies: readonly string[];
+};
+
+/**
+ * Whether the view's dates leave out the latest transaction's (`latest`,
+ * null without any), as of `today`: a period that takes it in only hides
+ * older ones, as the overview's does (see SharedView).
+ */
+function leavesOutLatest(view: TransactionsView, latest: NaiveDate | null, today: NaiveDate) {
+  if (view.dates.kind === "all" || latest === null) return false;
+  const { from, to } = resolvePeriod(view.dates, today, { first: null, last: null });
+  return latest < from || latest > to;
+}
+
+/**
+ * Whether the view hides transactions there's reason to show again: by
+ * any column's filter as its header shows it (see `filters`), but its
+ * dates only while they leave out the latest transaction's (`latest`, null
+ * without any), as of `today`.
+ */
+export function anyFiltered(
+  view: TransactionsView,
+  lists: FilterLists,
+  latest: NaiveDate | null,
+  today: NaiveDate,
+) {
+  return (
+    leavesOutLatest(view, latest, today) ||
+    filters.account(view, lists.accounts) ||
+    filters.category(view, lists.categories) ||
+    filters.amount(view, lists.currencies)
+  );
+}
+
+/**
+ * `view` with every column's filter, and the sort, as they are to begin
+ * with: every date too. Duplicates and transfers stay shown or hidden, as
+ * the table's menu has them: they're how it shows, not filters.
+ */
+export function withFiltersReset(view: TransactionsView): TransactionsView {
+  return {
+    ...DEFAULT_VIEW,
+    showDuplicates: view.showDuplicates,
+    showTransfers: view.showTransfers,
+  };
+}
+
 /**
  * The transactions behind the overview's money in or out over `dates`
  * (`flow`), in `currency`: only those, the largest first, with every other
@@ -530,17 +603,22 @@ export type FilterValues = {
    * `currencyByAccount`), so the filter lists the same either way.
    */
   currencies: readonly string[];
+  /** The latest date of any transaction; null without any. */
+  latest: NaiveDate | null;
 };
 
 export function filterValues(rows: Rows, names: ViewNames): FilterValues {
   const listed = listedNames(names);
   const categories = new Set<string | null>();
   const currencies = new Set<string>();
+  let latest: NaiveDate | null = null;
   for (const row of rows) {
     categories.add(listed.category(row));
     currencies.add(row.currency);
+    // Dates as text order as dates.
+    if (latest === null || row.naive_date > latest) latest = row.naive_date;
   }
   for (const { display_currency } of names.accounts)
     if (display_currency !== null) currencies.add(display_currency);
-  return { categories, currencies: [...currencies].sort() };
+  return { categories, currencies: [...currencies].sort(), latest };
 }

@@ -28,7 +28,9 @@ import HeaderMenu, {
   type HeaderProps,
 } from "./HeaderMenu.tsx";
 import {
+  filters,
   hiddenAmong,
+  hidesAny,
   sortedBy,
   type FilterValues,
   type Flow,
@@ -122,11 +124,6 @@ export function TableMenu({
   );
 }
 
-/** Whether a filter by `values` hides any of them. */
-function hidesAny<T>(values: readonly T[], hidden: ReadonlySet<T>) {
-  return values.some((value) => hidden.has(value));
-}
-
 /** "Show all" first, as it is to begin with. There's room to say what "Last year" is. */
 const DATE_FILTERS = [
   { id: "all", label: "Show all" },
@@ -160,7 +157,7 @@ function DateMenu({ header, view, onViewChange }: MenuProps) {
   }
 
   return (
-    <HeaderMenu {...header} column="date" sorted={sorted} filtered={dates.kind !== "all"}>
+    <HeaderMenu {...header} column="date" sorted={sorted} filtered={filters.date(view)}>
       <MenuGroup title="Sort">
         <RadioItem
           name={sortName}
@@ -282,7 +279,7 @@ function AccountMenu({
       {...header}
       column="account"
       sorted={sortedBy(view.sort, "account")}
-      filtered={hidesAny(accounts, hidden)}
+      filtered={filters.account(view, accounts)}
     >
       <TextSort column="account" view={view} onViewChange={onViewChange} />
       <MenuGroup title="Filter">
@@ -349,7 +346,7 @@ function CategoryMenu({
       {...header}
       column="category"
       sorted={sortedBy(view.sort, "category")}
-      filtered={hidesAny(values, hidden)}
+      filtered={filters.category(view, values)}
     >
       <TextSort column="category" view={view} onViewChange={onViewChange} />
       <MenuGroup title="Filter">
@@ -497,7 +494,7 @@ function AmountMenu({
       {...header}
       column="amount"
       sorted={sorted}
-      filtered={view.flow !== "all" || hidesCurrencies}
+      filtered={filters.amount(view, currencies)}
     >
       {/* By how large they are, whichever way the money went: the amounts show no minus. */}
       <MenuGroup title="Sort">

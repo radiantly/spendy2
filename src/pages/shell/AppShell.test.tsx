@@ -1796,6 +1796,82 @@ describe("switching pages", () => {
       await expect.poll(counterparties).toEqual(["Corner Market", "Bookshop"]);
     });
 
+    describe("reset from the action bar", () => {
+      const reset = () => page.getByRole("button", { name: "Reset filters" });
+
+      it("shows every transaction again, newest first, and the overview all of them", async () => {
+        await onOverview();
+        await userEvent.click(flowLink("Money out"));
+        await expect.poll(counterparties).toEqual(["Corner Market", "Bookshop"]);
+
+        await userEvent.click(reset());
+
+        await expect.poll(counterparties).toHaveLength(5);
+        // The older two last.
+        expect(counterparties().slice(3).toSorted()).toEqual(["Café Lumen", "Refund"]);
+        await expect.element(reset()).not.toBeInTheDocument();
+        await userEvent.click(tab("Overview"));
+        await expect.element(period("All")).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("isn't there while nothing's filtered", async () => {
+        await onOverview();
+        await showAllTime();
+
+        await userEvent.click(tab("Transactions"));
+
+        await expect.element(inTable("Salary")).toBeVisible();
+        expect(reset().query()).toBeNull();
+      });
+
+      it("isn't there while the period takes in the latest transaction", async () => {
+        await onOverview();
+        await expect.element(period("This month")).toHaveAttribute("aria-pressed", "true");
+
+        await userEvent.click(tab("Transactions"));
+
+        await expect.element(inTable("Salary")).toBeVisible();
+        expect(reset().query()).toBeNull();
+      });
+
+      it("is there while the period leaves out the latest transaction", async () => {
+        await onOverview();
+        await userEvent.click(period("Last month"));
+
+        await userEvent.click(tab("Transactions"));
+
+        await expect.element(reset()).toBeVisible();
+      });
+
+      it("fits left of the bar on screens wide enough for it", async () => {
+        await page.viewport(960, 800);
+        await onOverview();
+
+        await userEvent.click(flowLink("Money out"));
+
+        await expect.element(reset()).toBeVisible();
+        // Its own pill, next to the bar's.
+        const own = reset().element().parentElement!;
+        const button = own.getBoundingClientRect();
+        const pill = own.nextElementSibling!.getBoundingClientRect();
+        expect(button.left).toBeGreaterThanOrEqual(0);
+        expect(button.right).toBeLessThan(pill.left);
+        expect(button.top).toBe(pill.top);
+        expect(button.bottom).toBe(pill.bottom);
+      });
+
+      it("is hidden on narrower screens", async () => {
+        await page.viewport(959, 800);
+        await onOverview();
+
+        await userEvent.click(flowLink("Money out"));
+
+        await expect.poll(counterparties).toEqual(["Corner Market", "Bookshop"]);
+        // Not to be reached from the keyboard either.
+        expect(reset().query()).toBeNull();
+      });
+    });
+
     describe("with accounts in other currencies", () => {
       /**
        * This month's spending. Checking shows dollars, its pounds converted to

@@ -2187,7 +2187,7 @@ describe("TransactionsTable", () => {
           mark: () => null,
           unmark: () => {},
           exists: () => true,
-          render: (actions) => <ActionBar {...actions} />,
+          render: (actions) => <ActionBar {...actions} resetFilters={null} />,
         }}
       />
     );
@@ -2394,7 +2394,7 @@ describe("TransactionsTable", () => {
           mark: () => null,
           unmark: () => {},
           exists: () => true,
-          render: (actions) => <ActionBar {...actions} />,
+          render: (actions) => <ActionBar {...actions} resetFilters={null} />,
         }}
       />
     );
@@ -2529,7 +2529,7 @@ describe("TransactionsTable", () => {
           mark: () => null,
           unmark: () => {},
           exists: () => true,
-          render: (actions) => <ActionBar {...actions} />,
+          render: (actions) => <ActionBar {...actions} resetFilters={null} />,
         }}
       />
     );
@@ -2686,7 +2686,7 @@ describe("TransactionsTable", () => {
           mark,
           unmark,
           exists: (id) => !deleted.includes(id),
-          render: (actions) => <ActionBar {...actions} />,
+          render: (actions) => <ActionBar {...actions} resetFilters={null} />,
         }}
       />
     );
@@ -3247,7 +3247,7 @@ describe("TransactionsTable", () => {
           mark: () => null,
           unmark: () => {},
           exists: () => true,
-          render: (actions) => <ActionBar {...actions} />,
+          render: (actions) => <ActionBar {...actions} resetFilters={null} />,
         },
       });
 
@@ -4395,7 +4395,7 @@ describe("TransactionsTable", () => {
           mark: () => () => {},
           unmark: () => {},
           exists: () => true,
-          render: (actions) => <ActionBar {...actions} />,
+          render: (actions) => <ActionBar {...actions} resetFilters={null} />,
         },
       });
       await makeActive("Corner Market", AMOUNT);

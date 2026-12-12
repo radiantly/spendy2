@@ -5,6 +5,7 @@ import { fill } from "../../lib/rates/reader.ts";
 import { chunkOf } from "../../test/rates.ts";
 import {
   DEFAULT_VIEW,
+  anyFiltered,
   filterValues,
   flowView,
   hiddenAmong,
@@ -14,6 +15,7 @@ import {
   viewHidden,
   withArrived,
   withCategoryRenamed,
+  withFiltersReset,
   withHidden,
   type CurrencyFilter,
   type SortColumn,
@@ -921,6 +923,20 @@ describe("filterValues", () => {
 
     expect(values.currencies).toEqual(["EUR", "GBP", "SGD", "USD"]);
   });
+
+  it("gives the latest date, or null without any transactions", () => {
+    const values = filterValues(
+      [
+        row({ naive_date: "2026-10-01" }),
+        row({ naive_date: "2026-10-04" }),
+        row({ naive_date: "2026-09-30" }),
+      ],
+      NAMES,
+    );
+
+    expect(values.latest).toBe("2026-10-04");
+    expect(filterValues([], NAMES).latest).toBeNull();
+  });
 });
 
 describe("flowView", () => {
@@ -959,6 +975,97 @@ describe("spendingView", () => {
     const view = spendingView(new Set([null]), { kind: "all" }, "USD", categories);
 
     expect(view.hiddenCategories).toEqual(new Set(categories));
+  });
+});
+
+describe("anyFiltered", () => {
+  const lists = {
+    accounts: ["Checking", "Savings"],
+    categories: ["Food", null],
+    currencies: ["EUR", "USD"],
+  };
+  const TODAY = "2026-10-09";
+  const filtered = (view: Partial<TransactionsView>, latest: string | null = "2026-10-04") =>
+    anyFiltered({ ...DEFAULT_VIEW, ...view }, lists, latest, TODAY);
+
+  it("isn't, as the view starts", () => {
+    expect(filtered({})).toBe(false);
+  });
+
+  it("isn't by a period that takes in the latest transaction", () => {
+    expect(filtered({ dates: { kind: "this-month" } })).toBe(false);
+    expect(filtered({ dates: { kind: "last-3-months" } })).toBe(false);
+    expect(
+      filtered({ dates: { kind: "custom", from: "2026-10-04", to: "2026-10-04" } }),
+    ).toBe(false);
+  });
+
+  it("is by a period that leaves out the latest transaction", () => {
+    expect(filtered({ dates: { kind: "last-month" } })).toBe(true);
+    expect(filtered({ dates: { kind: "custom", from: "2026-09-01", to: "2026-10-03" } })).toBe(
+      true,
+    );
+    // After it too.
+    expect(filtered({ dates: { kind: "custom", from: "2026-10-05", to: "2026-10-31" } })).toBe(
+      true,
+    );
+  });
+
+  it("isn't by a period without any transactions", () => {
+    expect(filtered({ dates: { kind: "last-month" } }, null)).toBe(false);
+  });
+
+  it("is by an account, a category or no category hidden", () => {
+    expect(filtered({ hiddenAccounts: new Set(["Savings"]) })).toBe(true);
+    expect(filtered({ hiddenCategories: new Set(["Food"]) })).toBe(true);
+    expect(filtered({ hiddenCategories: new Set([null]) })).toBe(true);
+  });
+
+  it("is by money in or out, or a currency hidden", () => {
+    expect(filtered({ flow: "out" })).toBe(true);
+    expect(filtered({ currencies: { kind: "shown", codes: new Set(["USD"]) } })).toBe(true);
+  });
+
+  it("isn't by values it hides that aren't listed", () => {
+    expect(
+      filtered({
+        hiddenAccounts: new Set(["Closed"]),
+        hiddenCategories: new Set(["Gone"]),
+        currencies: { kind: "hidden", codes: new Set(["GBP"]) },
+      }),
+    ).toBe(false);
+  });
+
+  it("isn't by the sort, or by duplicates and transfers shown", () => {
+    expect(
+      filtered({
+        sort: { column: "amount", direction: "ascending" },
+        showDuplicates: true,
+        showTransfers: true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("withFiltersReset", () => {
+  it("shows every transaction, newest first, but keeps duplicates and transfers as they are", () => {
+    const view: TransactionsView = {
+      sort: { column: "amount", direction: "ascending" },
+      dates: { kind: "last-month" },
+      hiddenAccounts: new Set(["Savings"]),
+      hiddenCategories: new Set([null]),
+      flow: "out",
+      currencies: { kind: "shown", codes: new Set(["USD"]) },
+      currencyByAccount: true,
+      showDuplicates: true,
+      showTransfers: true,
+    };
+
+    expect(withFiltersReset(view)).toEqual({
+      ...DEFAULT_VIEW,
+      showDuplicates: true,
+      showTransfers: true,
+    });
   });
 });
 
