@@ -41,20 +41,25 @@ import {
   columnCells,
   contains,
   covering,
+  covers,
+  coversAll,
   extend,
   extendTo,
   isRange,
   move,
+  outline,
   ranging,
   rowsCovered,
   samePosition,
   sameSelection,
+  subtracting,
   tab,
   type Bounds,
   type CellPosition,
   type Direction,
   type GridSelection,
   type Motion,
+  type Outline,
 } from "./grid.ts";
 import type { GridMenuProps, HeaderMenuHandle, HeaderProps } from "./HeaderMenu.tsx";
 import { isMarked, type MarkKind } from "./marks.ts";
@@ -144,6 +149,12 @@ type Drag = {
   textAnchor: number | null;
   /** Whether the pointer is over another cell (or row, selecting rows), selecting a range. */
   ranging: boolean;
+  /**
+   * What was selected when the press, with Ctrl (or Cmd), was on a selected
+   * cell or row: the drag removes the cells from the origin on from it,
+   * rather than selecting them. Null for any other press.
+   */
+  removingFrom: GridSelection | null;
 };
 
 /** A field to set on the transaction with `id`, as the columns it sets. */
@@ -1061,12 +1072,16 @@ function TransactionsTable({
       current.ranging = current.rows
         ? pointed.row !== current.origin.row
         : !samePosition(cell, current.origin);
-      // The range from the origin, with the earlier ones the press kept.
+      // The range from the origin, with the earlier ones the press kept; or,
+      // removing, what was selected without it.
       setSelection((selected) => {
-        if (selected === null) return ranging(current.origin, cell);
-        return samePosition(selected.active, current.origin) && samePosition(selected.head, cell)
-          ? selected
-          : { ...selected, active: current.origin, head: cell };
+        const range = { from: current.origin, to: cell };
+        const next = current.removingFrom
+          ? subtracting(current.removingFrom, range)
+          : selected === null
+            ? ranging(current.origin, cell)
+            : { ...selected, active: current.origin, head: cell };
+        return selected !== null && sameSelection(selected, next) ? selected : next;
       });
       const input = inputRef.current;
       if (!current.ranging && current.textAnchor !== null && input)
@@ -1104,9 +1119,9 @@ function TransactionsTable({
   /**
    * A press on a cell. With Shift, it extends the active cell's range to
    * it; with Ctrl (or Cmd), it starts a new range there, keeping those
-   * selected, whether the cell is in one or not. Dragging on selects up to
-   * the cell the pointer is over. `at` is where in the cell's edit text it
-   * was pressed (see EditableCell).
+   * selected, or, on a selected cell, removes it from them. Dragging on
+   * selects (or removes) up to the cell the pointer is over. `at` is where
+   * in the cell's edit text it was pressed (see EditableCell).
    */
   function handlePress(cell: CellPosition, event: MouseEvent, at: number | null) {
     const point: Point = { x: event.clientX, y: event.clientY };
@@ -1128,6 +1143,7 @@ function TransactionsTable({
         rows: false,
         textAnchor: null,
         ranging: !samePosition(cell, selection.active),
+        removingFrom: null,
       };
     } else if (isEditing) {
       // Pressing inside the text's input (a prefix's input takes its own
@@ -1141,14 +1157,28 @@ function TransactionsTable({
         textAnchor = event.shiftKey ? selectionAnchor(input) : offset;
         selectBetween(input, textAnchor, offset);
       }
-      dragRef.current = { origin: cell, rows: false, textAnchor, ranging: false };
+      dragRef.current = {
+        origin: cell,
+        rows: false,
+        textAnchor,
+        ranging: false,
+        removingFrom: null,
+      };
     } else if (addsRange(event) && selection) {
       // Never edits. Moving focus here first ends any edit, submitting it.
       focusGrid();
-      // The one cell selected is already all a range of it would be.
-      if (isRange(selection) || !samePosition(selection.active, cell))
-        setSelection(adding(selection, cell));
-      dragRef.current = { origin: cell, rows: false, textAnchor: null, ranging: false };
+      // Removing the one cell selected leaves it selected (see `subtracting`).
+      const removes = covers(selection, cell);
+      setSelection(
+        removes ? subtracting(selection, { from: cell, to: cell }) : adding(selection, cell),
+      );
+      dragRef.current = {
+        origin: cell,
+        rows: false,
+        textAnchor: null,
+        ranging: false,
+        removingFrom: removes ? selection : null,
+      };
     } else {
       // A press makes the cell active; a press on the active cell edits it
       // (so a double-click edits). The active cell of a range is only left
@@ -1163,7 +1193,13 @@ function TransactionsTable({
       if (edits) startEditing(cell, { start: caretIn("text", at) });
       else setSelection(collapsed(cell));
       const textAnchor = edits ? at : null;
-      dragRef.current = { origin: cell, rows: false, textAnchor, ranging: false };
+      dragRef.current = {
+        origin: cell,
+        rows: false,
+        textAnchor,
+        ranging: false,
+        removingFrom: null,
+      };
     }
     drag(point);
   }
@@ -1171,7 +1207,8 @@ function TransactionsTable({
   /**
    * A press on a row's number selects the row, its first cell active; with
    * Shift, the rows from the active cell's to it; with Ctrl (or Cmd), the
-   * row as well as the ranges selected. Dragging on selects the rows up to
+   * row as well as the ranges selected, or, if all its cells are selected,
+   * removes it from them. Dragging on selects (or removes) the rows up to
    * the one the pointer is over. While picking, it picks the row.
    */
   function handleRowPress(row: number, event: MouseEvent) {
@@ -1187,16 +1224,28 @@ function TransactionsTable({
     const from = event.shiftKey && selection ? selection.active.row : row;
     const origin = { row: from, column: 0 };
     const head = { row, column: size.columns - 1 };
+    const removes =
+      !event.shiftKey &&
+      addsRange(event) &&
+      selection !== null &&
+      coversAll(selection, { top: row, bottom: row, left: 0, right: size.columns - 1 });
     // Shift keeps the earlier ranges, as it does on a cell.
     if (event.shiftKey && selection) setSelection({ ...selection, active: origin, head });
+    else if (removes) setSelection(subtracting(selection, { from: origin, to: head }));
     else if (addsRange(event) && selection) setSelection(extendTo(adding(selection, origin), head));
     else setSelection(ranging(origin, head));
-    dragRef.current = { origin, rows: true, textAnchor: null, ranging: row !== from };
+    dragRef.current = {
+      origin,
+      rows: true,
+      textAnchor: null,
+      ranging: row !== from,
+      removingFrom: removes ? selection : null,
+    };
     drag({ x: event.clientX, y: event.clientY });
   }
 
   // The row picked shows as the whole row selected, with no cell active in
-  // it, and its number as its cells (see RangeOutline).
+  // it, and its number as its cells (see PickedRowOutline).
   const shown: readonly Bounds[] =
     pickedRow !== null
       ? [{ top: pickedRow, bottom: pickedRow, left: 0, right: size.columns - 1 }]
@@ -1204,12 +1253,10 @@ function TransactionsTable({
         ? areas(selection)
         : [];
   const ranged = pickedRow !== null || (selection !== null && isRange(selection));
-  // Each range has its outline, but the active cell's of just that cell,
-  // which has the cell's own.
+  // One edge around the ranges' cells, but not the active cell's range of
+  // just that cell, which has the cell's own outline.
   const outlined =
-    pickedRow === null && selection && samePosition(selection.active, selection.head)
-      ? shown.slice(0, -1)
-      : shown;
+    selection && samePosition(selection.active, selection.head) ? shown.slice(0, -1) : shown;
   // The rows being marked are tinted yellow, apart from the selection's lime.
   const marked = new Set(picking?.marked);
   // The selected cells' rows and columns: their numbers and headers are
@@ -1402,16 +1449,11 @@ function TransactionsTable({
               </TableRow>
             );
           })}
-          {ranged &&
-            outlined.map((area, index) => (
-              // Ranges are only ever added, so a range keeps its place among them.
-              <RangeOutline
-                key={index}
-                area={area}
-                template={template}
-                picked={pickedRow !== null}
-              />
-            ))}
+          {pickedRow !== null ? (
+            <PickedRowOutline row={pickedRow} template={template} />
+          ) : (
+            ranged && <SelectionOutline edge={outline(outlined)} template={template} />
+          )}
           {/* Not while picking: the row picked isn't what the total is of. */}
           <RangeTotal total={picking === null ? total : null} template={template} />
         </div>
@@ -1423,36 +1465,71 @@ function TransactionsTable({
 }
 
 /**
- * The outline of a range: one rectangle over its cells' boxes, lines and
- * all, as the active cell's outline is, so their edges meet. `template` is
- * the grid's (see `gridTemplate`). The row picked while marking (see
- * `Picking`) is `picked`: lined only above and below, across its number too.
+ * The edge around the selected cells (see `outline`), drawn over their boxes,
+ * lines and all, as the active cell's outline is, so they meet: each cell's
+ * box is its row and the line below it, which is the top of the next row.
+ * `template` is the grid's (see `gridTemplate`).
  */
-function RangeOutline({
-  area,
+function SelectionOutline({ edge, template }: { edge: Outline; template: string }) {
+  // Grid lines count from 1, and the row numbers' track comes first.
+  return (
+    <>
+      {edge.across.map(({ row, left, right }, index) => (
+        <OutlineLine key={`across${index}`} top={row * ROW_HEIGHT} height={1} template={template}>
+          <div className="bg-focus" style={{ gridColumn: `${left + 2} / ${right + 3}` }} />
+        </OutlineLine>
+      ))}
+      {edge.down.map(({ column, side, top, bottom }, index) => (
+        <OutlineLine
+          key={`down${index}`}
+          top={top * ROW_HEIGHT}
+          height={(bottom - top + 1) * ROW_HEIGHT + 1}
+          template={template}
+        >
+          <div
+            className={`border-focus ${side === "left" ? "border-l" : "border-r"}`}
+            style={{ gridColumn: column + 2 }}
+          />
+        </OutlineLine>
+      ))}
+    </>
+  );
+}
+
+/**
+ * The row picked while marking (see `Picking`): lined only above and below,
+ * across its number too, over its cells' boxes as `SelectionOutline` is.
+ */
+function PickedRowOutline({ row, template }: { row: number; template: string }) {
+  return (
+    <OutlineLine top={row * ROW_HEIGHT} height={ROW_HEIGHT + 1} template={template}>
+      <div className="border-y border-focus" style={{ gridColumn: "1 / -1" }} />
+    </OutlineLine>
+  );
+}
+
+/**
+ * A line of an outline: the grid's columns, from `top` and `height` high,
+ * for the line to place itself in.
+ */
+function OutlineLine({
+  top,
+  height,
   template,
-  picked,
+  children,
 }: {
-  area: Bounds;
+  top: number;
+  height: number;
   template: string;
-  picked: boolean;
+  children: ReactNode;
 }) {
   return (
     <div
       aria-hidden
       className="pointer-events-none absolute inset-x-0 grid"
-      style={{
-        gridTemplateColumns: template,
-        top: area.top * ROW_HEIGHT,
-        // A cell's box is its row and the line below it, which is the top of the next row.
-        height: (area.bottom - area.top + 1) * ROW_HEIGHT + 1,
-      }}
+      style={{ gridTemplateColumns: template, top, height }}
     >
-      <div
-        className={picked ? "border-y border-focus" : "outline-1 -outline-offset-1 outline-focus"}
-        // Grid lines count from 1, and the row numbers' track comes first.
-        style={{ gridColumn: picked ? "1 / -1" : `${area.left + 2} / ${area.right + 3}` }}
-      />
+      {children}
     </div>
   );
 }

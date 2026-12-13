@@ -194,13 +194,30 @@ function backgroundOfClass(className: string) {
   return color;
 }
 const backgroundOf = (element: Element) => getComputedStyle(element).backgroundColor;
-/** The outline the grid draws around a range of cells. */
+/** The first line of the edge the grid draws around the selected cells. */
 const rangeOutline = () =>
   document.querySelector('[role="rowgroup"] + [role="rowgroup"] > [aria-hidden] > *');
-/** Every range's outline, where several are selected. */
+/** Every line of the edge around the selected cells. */
 const rangeOutlines = () => [
   ...document.querySelectorAll('[role="rowgroup"] + [role="rowgroup"] > [aria-hidden] > *'),
 ];
+/** The left, top, right and bottom of the box around every line of the selected cells' edge. */
+const outlineBox = () => {
+  const boxes = rangeOutlines().map((line) => line.getBoundingClientRect());
+  return [
+    Math.min(...boxes.map((box) => box.left)),
+    Math.min(...boxes.map((box) => box.top)),
+    Math.max(...boxes.map((box) => box.right)),
+    Math.max(...boxes.map((box) => box.bottom)),
+  ];
+};
+/** The left, top, right and bottom of the box from `first`'s top left to `last`'s bottom right. */
+const boxFrom = (first: Locator, last: Locator) => {
+  const start = first.element().getBoundingClientRect();
+  const end = last.element().getBoundingClientRect();
+  // Firefox can differ in the last digits, adding up the columns a box spans.
+  return [start.left, start.top, end.right, end.bottom].map((edge) => expect.closeTo(edge, 2));
+};
 /** Presses a cell with Ctrl held, which adds a range to those selected. */
 const ctrlClick = (cell: Locator) => userEvent.click(cell, { modifiers: ["Control"] });
 /** Presses a disabled button, as a person still can: Playwright won't, unless forced. */
@@ -453,6 +470,44 @@ describe("TransactionsTable", () => {
 
       expect(selectedCells()).toEqual(cellsOf("Corner Market", "Shop 2", "Shop 3"));
       expect(activeCell()).toBe(cellOf("Shop 2", DATE).element());
+    });
+
+    it("removes a row whose cells are all selected with Ctrl on its number", async () => {
+      await renderTable();
+      await userEvent.click(page.elementLocator(numberFor("Corner Market")));
+      await userEvent.click(page.elementLocator(numberFor("Shop 2")), {
+        modifiers: ["Shift"],
+      });
+
+      await ctrlClick(page.elementLocator(numberFor("Shop 1")));
+
+      expect(selectedCells()).toEqual(cellsOf("Corner Market", "Shop 2"));
+      expect(activeCell()).toBe(cellOf("Corner Market", DATE).element());
+    });
+
+    it("removes the rows a drag from a selected number passes with Ctrl", async () => {
+      await renderTable();
+      await userEvent.click(page.elementLocator(numberFor("Corner Market")));
+      await userEvent.click(page.elementLocator(numberFor("Shop 3")), {
+        modifiers: ["Shift"],
+      });
+
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(numberFor("Shop 1")));
+      await mouse.move(pointIn(numberFor("Shop 2")));
+      await mouse.up(pointIn(numberFor("Shop 2")));
+      await userEvent.keyboard("{/Control}");
+
+      expect(selectedCells()).toEqual(cellsOf("Corner Market", "Shop 3"));
+    });
+
+    it("adds a row only some of whose cells are selected with Ctrl on its number", async () => {
+      await activate("Shop 1", COUNTERPARTY);
+
+      await ctrlClick(page.elementLocator(numberFor("Shop 1")));
+
+      expect(selectedCells()).toEqual(cellsOf("Shop 1"));
+      expect(activeCell()).toBe(cellOf("Shop 1", DATE).element());
     });
 
     it("keeps the other ranges when Shift extends to a row", async () => {
@@ -1849,12 +1904,8 @@ describe("TransactionsTable", () => {
 
         await userEvent.keyboard(`{Shift>}${keys}{/Shift}`);
 
-        const outline = rangeOutline()!.getBoundingClientRect();
-        const first = cellOf("Shop 5", COUNTERPARTY).element().getBoundingClientRect();
-        const last = cellOf(lastText, lastColumn).element().getBoundingClientRect();
-        // Firefox can differ in the last digits, adding up the columns a box spans.
-        expect([outline.left, outline.top, outline.right, outline.bottom]).toEqual(
-          [first.left, first.top, last.right, last.bottom].map((edge) => expect.closeTo(edge, 2)),
+        expect(outlineBox()).toEqual(
+          boxFrom(cellOf("Shop 5", COUNTERPARTY), cellOf(lastText, lastColumn)),
         );
       },
     );
@@ -3867,17 +3918,93 @@ describe("TransactionsTable", () => {
       expect(activeCell()).toBe(cellOf("Shop 2", CATEGORY).element());
     });
 
-    it("keeps every range as it is when a selected cell is pressed with Ctrl, active there", async () => {
+    /** Corner Market to Shop 2, Counterparty to Amount, Corner Market's Counterparty active. */
+    const selectSquare = async () => {
       await activate("Corner Market", COUNTERPARTY);
-      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
-      await ctrlClick(cellOf("Shop 3", REMARKS));
-      const selected = selectedCells();
-      expect(selected).toHaveLength(5);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{ArrowRight}{/Shift}");
+    };
+    const square = ["Corner Market", "Shop 1", "Shop 2"].flatMap((text) =>
+      [COUNTERPARTY, CATEGORY, AMOUNT].map((column) => [text, column] as [string, number]),
+    );
+    const squareWithout = (...removed: [string, number][]) =>
+      cells(
+        ...square.filter(
+          ([text, column]) => !removed.some((cell) => cell[0] === text && cell[1] === column),
+        ),
+      );
+
+    it("removes a selected cell with Ctrl+click, keeping the cells around it and the active cell", async () => {
+      await selectSquare();
 
       await ctrlClick(cellOf("Shop 1", CATEGORY));
 
-      expect(selectedCells()).toEqual(selected);
-      expect(activeCell()).toBe(cellOf("Shop 1", CATEGORY).element());
+      expect(selectedCells()).toEqual(squareWithout(["Shop 1", CATEGORY]));
+      expect(activeCell()).toBe(cellOf("Corner Market", COUNTERPARTY).element());
+      await expect.element(grid()).toHaveFocus();
+      expect(input().query()).toBeNull();
+    });
+
+    it("removes the cells a drag from a selected cell passes while Ctrl is held", async () => {
+      await selectSquare();
+
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(cellOf("Shop 1", AMOUNT).element()));
+      await mouse.move(pointIn(cellOf("Shop 3", CATEGORY).element()));
+      await mouse.up(pointIn(cellOf("Shop 3", CATEGORY).element()));
+      await userEvent.keyboard("{/Control}");
+
+      expect(selectedCells()).toEqual(
+        squareWithout(
+          ["Shop 1", CATEGORY],
+          ["Shop 1", AMOUNT],
+          ["Shop 2", CATEGORY],
+          ["Shop 2", AMOUNT],
+        ),
+      );
+      expect(activeCell()).toBe(cellOf("Corner Market", COUNTERPARTY).element());
+    });
+
+    it("gives back the cells a removing drag no longer passes", async () => {
+      await selectSquare();
+
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(cellOf("Shop 1", CATEGORY).element()));
+      await mouse.move(pointIn(cellOf("Corner Market", COUNTERPARTY).element()));
+      await mouse.move(pointIn(cellOf("Shop 1", CATEGORY).element()));
+      await mouse.up(pointIn(cellOf("Shop 1", CATEGORY).element()));
+      await userEvent.keyboard("{/Control}");
+
+      expect(selectedCells()).toEqual(squareWithout(["Shop 1", CATEGORY]));
+      expect(activeCell()).toBe(cellOf("Corner Market", COUNTERPARTY).element());
+    });
+
+    it("makes the range added last active, at its top left, when the active cell is removed", async () => {
+      await activate("Shop 3", REMARKS);
+      await ctrlClick(cellOf("Corner Market", COUNTERPARTY));
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+
+      await ctrlClick(cellOf("Corner Market", COUNTERPARTY));
+
+      expect(selectedCells()).toEqual(
+        cells(
+          ["Corner Market", CATEGORY],
+          ["Shop 1", COUNTERPARTY],
+          ["Shop 1", CATEGORY],
+          ["Shop 3", REMARKS],
+        ),
+      );
+      expect(activeCell()).toBe(cellOf("Corner Market", CATEGORY).element());
+    });
+
+    it("goes back to the range selected before when the one added last is removed", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      await ctrlClick(cellOf("Shop 2", CATEGORY));
+
+      expect(selectedCells()).toEqual(cells(["Corner Market", COUNTERPARTY]));
+      expect(activeCell()).toBe(cellOf("Corner Market", COUNTERPARTY).element());
+      expect(rangeOutlines()).toEqual([]);
     });
 
     it("leaves the one cell selected as it is when it's pressed with Ctrl, without editing it", async () => {
@@ -3950,8 +4077,13 @@ describe("TransactionsTable", () => {
     it("empties every range's cells with Delete in one change, a cell in two ranges once", async () => {
       await activate("Corner Market", CATEGORY);
       await ctrlClick(cellOf("Corner Market", AMOUNT));
-      // Over the first range again.
-      await ctrlClick(cellOf("Corner Market", CATEGORY));
+      // From a cell not selected, over the first range again. A counterparty
+      // can't be empty, so it's left as it is.
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(cellOf("Corner Market", COUNTERPARTY).element()));
+      await mouse.move(pointIn(cellOf("Corner Market", CATEGORY).element()));
+      await mouse.up(pointIn(cellOf("Corner Market", CATEGORY).element()));
+      await userEvent.keyboard("{/Control}");
 
       await userEvent.keyboard("{Delete}");
 
@@ -3963,7 +4095,7 @@ describe("TransactionsTable", () => {
           ],
         ],
       ]);
-      expect(selectedCells()).toHaveLength(2);
+      expect(selectedCells()).toHaveLength(3);
     });
 
     it("saves an edit when another cell is pressed with Ctrl, both cells selected", async () => {
@@ -3986,16 +4118,45 @@ describe("TransactionsTable", () => {
       await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
 
       await ctrlClick(cellOf("Shop 3", REMARKS));
-      expect(rangeOutlines()).toHaveLength(1);
+      // Its four sides.
+      expect(rangeOutlines()).toHaveLength(4);
+      expect(outlineBox()).toEqual(
+        boxFrom(cellOf("Corner Market", COUNTERPARTY), cellOf("Shop 1", COUNTERPARTY)),
+      );
       expect(getComputedStyle(activeCell()!).outlineStyle).toBe("solid");
 
       await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
-      expect(rangeOutlines()).toHaveLength(2);
-      const outline = rangeOutlines()[1]!.getBoundingClientRect();
-      const first = cellOf("Shop 3", REMARKS).element().getBoundingClientRect();
-      const last = cellOf("Shop 4", REMARKS).element().getBoundingClientRect();
-      expect([outline.left, outline.top, outline.right, outline.bottom]).toEqual(
-        [first.left, first.top, last.right, last.bottom].map((edge) => expect.closeTo(edge, 2)),
+      expect(rangeOutlines()).toHaveLength(8);
+      expect(outlineBox()).toEqual(
+        boxFrom(cellOf("Corner Market", COUNTERPARTY), cellOf("Shop 4", REMARKS)),
+      );
+    });
+
+    it("draws one edge around ranges that meet, with no line between them", async () => {
+      await activate("Corner Market", COUNTERPARTY);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(cellOf("Corner Market", CATEGORY).element()));
+      await mouse.move(pointIn(cellOf("Shop 1", CATEGORY).element()));
+      await mouse.up(pointIn(cellOf("Shop 1", CATEGORY).element()));
+      await userEvent.keyboard("{/Control}");
+
+      expect(rangeOutlines()).toHaveLength(4);
+      expect(outlineBox()).toEqual(
+        boxFrom(cellOf("Corner Market", COUNTERPARTY), cellOf("Shop 1", CATEGORY)),
+      );
+    });
+
+    it("edges the cells removed from inside a range, as well as its outside", async () => {
+      await selectSquare();
+
+      await ctrlClick(cellOf("Shop 1", CATEGORY));
+
+      // Four sides outside, four around the hole.
+      expect(rangeOutlines()).toHaveLength(8);
+      expect(outlineBox()).toEqual(
+        boxFrom(cellOf("Corner Market", COUNTERPARTY), cellOf("Shop 2", AMOUNT)),
       );
     });
 
@@ -4056,6 +4217,39 @@ describe("TransactionsTable", () => {
       await expect.element(total()).toHaveTextContent("Total $3.00");
       expect(asked()).toEqual({
         rows: ["Corner Market", "Shop 1", "Shop 2"],
+        active: "Corner Market",
+      });
+    });
+
+    it("leaves out an amount removed from those selected with Ctrl", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowDown}{/Shift}");
+
+      await ctrlClick(cellOf("Shop 1", AMOUNT));
+
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+      expect(asked()).toEqual({
+        rows: ["Corner Market", "Shop 2", "Shop 3"],
+        active: "Corner Market",
+      });
+    });
+
+    it("leaves out the amounts a drag removes with Ctrl, giving back those it no longer passes", async () => {
+      await renderTotalling();
+      await makeActive("Corner Market", AMOUNT);
+      await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{/Shift}");
+
+      await userEvent.keyboard("{Control>}");
+      await mouse.down(pointIn(cellOf("Shop 1", AMOUNT).element()));
+      await mouse.move(pointIn(cellOf("Shop 3", AMOUNT).element()));
+      await mouse.move(pointIn(cellOf("Shop 2", AMOUNT).element()));
+      await mouse.up(pointIn(cellOf("Shop 2", AMOUNT).element()));
+      await userEvent.keyboard("{/Control}");
+
+      await expect.element(total()).toHaveTextContent("Total $3.00");
+      expect(asked()).toEqual({
+        rows: ["Corner Market", "Shop 3", "Shop 4"],
         active: "Corner Market",
       });
     });
@@ -4268,16 +4462,17 @@ describe("TransactionsTable", () => {
 
     it("counts an amount once, though two ranges cover it", async () => {
       await renderTotalling();
-      await makeActive("Corner Market", AMOUNT);
+      await makeActive("Shop 1", AMOUNT);
       await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
 
-      await ctrlClick(cellOf("Shop 1", AMOUNT));
+      // From a cell not selected, over the first range.
+      await ctrlClick(cellOf("Corner Market", AMOUNT));
       await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
 
       await expect.element(total()).toHaveTextContent("Total $4.00");
       expect(asked()).toEqual({
         rows: ["Corner Market", "Shop 1", "Shop 2", "Shop 3"],
-        active: "Shop 1",
+        active: "Corner Market",
       });
     });
 

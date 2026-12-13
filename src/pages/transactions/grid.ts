@@ -5,7 +5,8 @@
  * started.
  *
  * It can have ranges apart from that one: those selected earlier, kept as
- * they were while another was added (see `adding`). They can overlap.
+ * they were while another was added (see `adding`). They can overlap, and
+ * cells can be taken out of them, leaving the pieces around (see `subtracting`).
  */
 
 export type CellPosition = { row: number; column: number };
@@ -70,6 +71,71 @@ export function adding(selection: GridSelection, cell: CellPosition): GridSelect
     head: cell,
     earlier: [...selection.earlier, { from: selection.active, to: selection.head }],
   };
+}
+
+/**
+ * `selection` without the cells of `range`. Each range that overlaps it is
+ * left as the pieces around it, up to four: the rows above and below it,
+ * the full width of the range, and the cells beside it, left and right.
+ * Ranges apart from it are kept as they were.
+ *
+ * The active cell stays where it is if it's left, in the piece of its range
+ * it's in, which has it as a corner. If it's removed, the most recent range
+ * with cells left has the active cell at the first of them, reading across
+ * then down: the first of the range's pieces is the active cell's range. If
+ * nothing is left, it's `range.from`, the cell a press removing them started
+ * on, alone.
+ */
+export function subtracting(selection: GridSelection, range: CellRange): GridSelection {
+  const removed = boundsOf(range);
+  const kept = selection.earlier.map((earlier) => remainder(earlier, removed));
+  const pieces = remainder({ from: selection.active, to: selection.head }, removed);
+  const own = pieces.findIndex((piece) => contains(boundsOf(piece), selection.active));
+  if (own !== -1) {
+    const earlier = kept.flat();
+    const { from, to } = pieces[own]!;
+    // The active cell is a corner of its piece: the head is the opposite one.
+    const head = {
+      row: from.row === selection.active.row ? to.row : from.row,
+      column: from.column === selection.active.column ? to.column : from.column,
+    };
+    const others = pieces.filter((_, index) => index !== own);
+    return { active: selection.active, head, earlier: [...earlier, ...others] };
+  }
+  const ranges = [...kept, pieces];
+  const latest = ranges.findLastIndex((left) => left.length > 0);
+  if (latest === -1) return collapsed(range.from);
+  const [first, ...rest] = ranges[latest]!;
+  return {
+    active: first!.from,
+    head: first!.to,
+    earlier: ranges.flatMap((left, index) => (index === latest ? rest : left)),
+  };
+}
+
+/**
+ * The cells of `kept` that aren't in `removed`, as ranges from their top
+ * left to their bottom right: `kept` itself if they don't overlap.
+ */
+function remainder(kept: CellRange, removed: Bounds): CellRange[] {
+  const area = boundsOf(kept);
+  const top = Math.max(area.top, removed.top);
+  const bottom = Math.min(area.bottom, removed.bottom);
+  const left = Math.max(area.left, removed.left);
+  const right = Math.min(area.right, removed.right);
+  if (top > bottom || left > right) return [kept];
+  const pieces: Bounds[] = [
+    { top: area.top, bottom: top - 1, left: area.left, right: area.right },
+    { top, bottom, left: area.left, right: left - 1 },
+    { top, bottom, left: right + 1, right: area.right },
+    { top: bottom + 1, bottom: area.bottom, left: area.left, right: area.right },
+  ];
+  return pieces
+    .filter((piece) => piece.top <= piece.bottom && piece.left <= piece.right)
+    .map((piece) => ({
+      from: { row: piece.top, column: piece.left },
+      to: { row: piece.bottom, column: piece.right },
+    }));
 }
 
 /** Whether `selection` is more than its active cell: a range from it, or other ranges. */
@@ -190,6 +256,105 @@ export function areas(selection: GridSelection): Bounds[] {
 /** Whether `cell` is in one of `selection`'s ranges. */
 export function covers(selection: GridSelection, cell: CellPosition) {
   return areas(selection).some((area) => contains(area, cell));
+}
+
+/** Whether every cell of `area` is in one of `selection`'s ranges, whichever ones. */
+export function coversAll(selection: GridSelection, area: Bounds) {
+  const selected = areas(selection);
+  for (let column = area.left; column <= area.right; column++)
+    if (!spanCovered(rowsIn(selected, column), area.top, area.bottom)) return false;
+  return true;
+}
+
+/** From `first` to `last`, inclusive. */
+type Span = { first: number; last: number };
+
+/**
+ * The edge around the cells of several areas, as lines along the cells'
+ * sides: where a selected cell meets one that isn't, or the grid's edge.
+ * Areas that overlap or meet have one edge around them all.
+ */
+export type Outline = {
+  /** Lines across columns `left` to `right`, along the top of `row` (the bottom of the one before). */
+  across: { row: number; left: number; right: number }[];
+  /** Lines down rows `top` to `bottom`, along the `side` of `column`, whose cells they edge. */
+  down: { column: number; side: "left" | "right"; top: number; bottom: number }[];
+};
+
+/** The edge around `areas`' cells (see `Outline`), each line as long as it can be. */
+export function outline(areas: readonly Bounds[]): Outline {
+  const across: Outline["across"] = [];
+  const rowLines = new Set(areas.flatMap(({ top, bottom }) => [top, bottom + 1]));
+  for (const row of [...rowLines].sort((a, b) => a - b)) {
+    const above = columnsIn(areas, row - 1);
+    const below = columnsIn(areas, row);
+    // Lines edging cells above and below meet, so they join.
+    for (const { first, last } of merged([...without(above, below), ...without(below, above)]))
+      across.push({ row, left: first, right: last });
+  }
+
+  const down: Outline["down"] = [];
+  const columns = Math.max(-1, ...areas.map(({ right }) => right)) + 1;
+  let before: Span[] = [];
+  for (let column = 0; column <= columns; column++) {
+    const after = rowsIn(areas, column);
+    for (const { first, last } of without(before, after))
+      down.push({ column: column - 1, side: "right", top: first, bottom: last });
+    for (const { first, last } of without(after, before))
+      down.push({ column, side: "left", top: first, bottom: last });
+    before = after;
+  }
+  return { across, down };
+}
+
+/** The rows of `column` that `areas` cover. */
+function rowsIn(areas: readonly Bounds[], column: number) {
+  return merged(
+    areas
+      .filter(({ left, right }) => left <= column && column <= right)
+      .map(({ top, bottom }) => ({ first: top, last: bottom })),
+  );
+}
+
+/** The columns of `row` that `areas` cover. */
+function columnsIn(areas: readonly Bounds[], row: number) {
+  return merged(
+    areas
+      .filter(({ top, bottom }) => top <= row && row <= bottom)
+      .map(({ left, right }) => ({ first: left, last: right })),
+  );
+}
+
+/** `spans` as the fewest spans of the same numbers, in order: those overlapping or meeting join. */
+function merged(spans: readonly Span[]): Span[] {
+  const result: Span[] = [];
+  for (const span of [...spans].sort((a, b) => a.first - b.first)) {
+    const previous = result.at(-1);
+    if (previous && span.first <= previous.last + 1)
+      previous.last = Math.max(previous.last, span.last);
+    else result.push({ ...span });
+  }
+  return result;
+}
+
+/** The numbers of `spans` that aren't in `removed`; both as `merged` gives them. */
+function without(spans: readonly Span[], removed: readonly Span[]): Span[] {
+  const result: Span[] = [];
+  for (const span of spans) {
+    let first = span.first;
+    for (const cut of removed) {
+      if (cut.last < first || cut.first > span.last) continue;
+      if (cut.first > first) result.push({ first, last: cut.first - 1 });
+      first = cut.last + 1;
+    }
+    if (first <= span.last) result.push({ first, last: span.last });
+  }
+  return result;
+}
+
+/** Whether `spans`, as `merged` gives them, have every number from `first` to `last`. */
+function spanCovered(spans: readonly Span[], first: number, last: number) {
+  return spans.some((span) => span.first <= first && last <= span.last);
 }
 
 /** The indexes of the rows `selection`'s ranges cover, each once, top to bottom. */

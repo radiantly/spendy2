@@ -10,13 +10,16 @@ import {
   contains,
   covering,
   covers,
+  coversAll,
   extend,
   extendTo,
   isRange,
   move,
+  outline,
   ranging,
   rowsCovered,
   sameSelection,
+  subtracting,
   tab,
   target,
   type Direction,
@@ -228,6 +231,198 @@ describe("several ranges", () => {
     const selection = two();
 
     expect(clampSelection(selection, SIZE)).toBe(selection);
+  });
+});
+
+describe("subtracting", () => {
+  const cells = (from: [number, number], to: [number, number]) => ({
+    from: at(...from),
+    to: at(...to),
+  });
+  /** Every cell `selection` covers, as "row,column", sorted. */
+  const covered = (selection: ReturnType<typeof collapsed>) => {
+    const found = new Set<string>();
+    for (const area of areas(selection))
+      for (let row = area.top; row <= area.bottom; row++)
+        for (let column = area.left; column <= area.right; column++) found.add(`${row},${column}`);
+    return [...found].sort();
+  };
+
+  it("leaves the pieces around a hole: above, left, right, below", () => {
+    // Rows 0 to 4 of columns 0 to 3, active at the bottom right.
+    const selection = subtracting(ranging(at(4, 3), at(0, 0)), cells([2, 1], [2, 2]));
+
+    expect(selection).toEqual({
+      active: at(4, 3),
+      head: at(3, 0),
+      earlier: [
+        { from: at(0, 0), to: at(1, 3) },
+        { from: at(2, 0), to: at(2, 0) },
+        { from: at(2, 3), to: at(2, 3) },
+      ],
+    });
+  });
+
+  it("removes exactly the cells of the range, whichever corners give it", () => {
+    const before = covered(ranging(at(0, 0), at(4, 3)));
+    const selection = subtracting(ranging(at(0, 0), at(4, 3)), cells([3, 2], [1, 1]));
+    const removed = covered(ranging(at(1, 1), at(3, 2)));
+
+    expect(covered(selection)).toEqual(before.filter((cell) => !removed.includes(cell)));
+  });
+
+  it("keeps the active cell, with its piece's opposite corner as the head", () => {
+    // Columns 0 to 3 of rows 0 to 4 with the left two columns of rows 0 to 2
+    // removed: the active cell, top right, is in the piece beside the hole.
+    const selection = subtracting(ranging(at(0, 3), at(4, 0)), cells([0, 0], [2, 1]));
+
+    expect(selection.active).toEqual(at(0, 3));
+    expect(selection.head).toEqual(at(2, 2));
+    expect(selection.earlier).toEqual([{ from: at(3, 0), to: at(4, 3) }]);
+  });
+
+  it("keeps ranges apart from the one removed as they were, corners and order", () => {
+    const selection = adding(ranging(at(2, 1), at(1, 0)), at(5, 3));
+
+    expect(subtracting(selection, cells([8, 0], [9, 3]))).toEqual(selection);
+  });
+
+  it("takes the cells out of every range they're in, overlapping ones too", () => {
+    const selection = extendTo(adding(ranging(at(0, 0), at(3, 1)), at(2, 0)), at(5, 1));
+    const result = subtracting(selection, cells([2, 0], [3, 1]));
+
+    expect(covered(result)).toEqual(["0,0", "0,1", "1,0", "1,1", "4,0", "4,1", "5,0", "5,1"]);
+  });
+
+  it("drops a range removed whole", () => {
+    const selection = adding(ranging(at(1, 0), at(2, 1)), at(5, 3));
+
+    expect(subtracting(selection, cells([0, 0], [3, 2]))).toEqual(collapsed(at(5, 3)));
+  });
+
+  it("makes the most recent piece left active, at its top left, when the active cell goes", () => {
+    // The active range is rows 5 to 7 of column 3; its top row is removed.
+    const selection = extendTo(adding(ranging(at(1, 0), at(2, 1)), at(5, 3)), at(7, 3));
+
+    expect(subtracting(selection, cells([5, 3], [5, 3]))).toEqual({
+      active: at(6, 3),
+      head: at(7, 3),
+      earlier: [{ from: at(1, 0), to: at(2, 1) }],
+    });
+  });
+
+  it("makes the first cell left of the active cell's range active, reading across then down", () => {
+    // Rows 0 to 2 of columns 0 to 2, active at the top left, which is removed
+    // with the cell beside it.
+    const selection = subtracting(ranging(at(0, 0), at(2, 2)), cells([0, 0], [0, 1]));
+
+    expect(selection.active).toEqual(at(0, 2));
+    expect(selection.head).toEqual(at(0, 2));
+    expect(selection.earlier).toEqual([{ from: at(1, 0), to: at(2, 2) }]);
+  });
+
+  it("goes back to the most recent earlier range when the active one goes whole", () => {
+    const selection = adding(adding(ranging(at(0, 0), at(0, 1)), at(4, 2)), at(8, 3));
+
+    expect(subtracting(selection, cells([8, 3], [8, 3]))).toEqual({
+      active: at(4, 2),
+      head: at(4, 2),
+      earlier: [{ from: at(0, 0), to: at(0, 1) }],
+    });
+  });
+
+  it("leaves the cell the range starts from when nothing else is left", () => {
+    const selection = adding(ranging(at(1, 0), at(2, 1)), at(2, 2));
+
+    expect(subtracting(selection, cells([3, 2], [0, 0]))).toEqual(collapsed(at(3, 2)));
+  });
+
+  it("leaves the one cell selected as it is when it's what's removed", () => {
+    expect(subtracting(collapsed(at(3, 1)), cells([3, 1], [3, 1]))).toEqual(collapsed(at(3, 1)));
+  });
+});
+
+describe("coversAll", () => {
+  const two = () => adding(ranging(at(0, 0), at(1, 3)), at(2, 0));
+
+  it("covers an area whose cells are in several ranges", () => {
+    const selection = extendTo(two(), at(3, 3));
+
+    expect(coversAll(selection, { top: 0, bottom: 3, left: 0, right: 3 })).toBe(true);
+    expect(coversAll(selection, { top: 1, bottom: 2, left: 1, right: 2 })).toBe(true);
+  });
+
+  it("doesn't cover an area with a cell outside every range", () => {
+    expect(coversAll(two(), { top: 2, bottom: 2, left: 0, right: 1 })).toBe(false);
+    expect(coversAll(two(), { top: 0, bottom: 4, left: 0, right: 0 })).toBe(false);
+  });
+});
+
+describe("outline", () => {
+  const area = (top: number, bottom: number, left: number, right: number) => ({
+    top,
+    bottom,
+    left,
+    right,
+  });
+
+  it("edges one area on its four sides", () => {
+    expect(outline([area(1, 3, 0, 2)])).toEqual({
+      across: [
+        { row: 1, left: 0, right: 2 },
+        { row: 4, left: 0, right: 2 },
+      ],
+      down: [
+        { column: 0, side: "left", top: 1, bottom: 3 },
+        { column: 2, side: "right", top: 1, bottom: 3 },
+      ],
+    });
+  });
+
+  it("has no line where areas meet, or inside where they overlap", () => {
+    const whole = outline([area(1, 3, 0, 2)]);
+
+    // Side by side, one above the other, and overlapping.
+    expect(outline([area(1, 3, 0, 0), area(1, 3, 1, 2)])).toEqual(whole);
+    expect(outline([area(1, 1, 0, 2), area(2, 3, 0, 2)])).toEqual(whole);
+    expect(outline([area(1, 2, 0, 2), area(2, 3, 1, 2), area(3, 3, 0, 1)])).toEqual(whole);
+  });
+
+  it("edges a hole from the inside, as the cells around it", () => {
+    const { across, down } = outline([
+      area(0, 0, 0, 2),
+      area(1, 1, 0, 0),
+      area(1, 1, 2, 2),
+      area(2, 2, 0, 2),
+    ]);
+
+    expect(across).toEqual([
+      { row: 0, left: 0, right: 2 },
+      { row: 1, left: 1, right: 1 },
+      { row: 2, left: 1, right: 1 },
+      { row: 3, left: 0, right: 2 },
+    ]);
+    expect(down).toEqual([
+      { column: 0, side: "left", top: 0, bottom: 2 },
+      { column: 0, side: "right", top: 1, bottom: 1 },
+      { column: 2, side: "left", top: 1, bottom: 1 },
+      { column: 2, side: "right", top: 0, bottom: 2 },
+    ]);
+  });
+
+  it("joins lines across that edge cells above and below where they meet", () => {
+    // A step: row 0's columns 0 to 1, then row 1's columns 2 to 3.
+    const { across } = outline([area(0, 0, 0, 1), area(1, 1, 2, 3)]);
+
+    expect(across).toEqual([
+      { row: 0, left: 0, right: 1 },
+      { row: 1, left: 0, right: 3 },
+      { row: 2, left: 2, right: 3 },
+    ]);
+  });
+
+  it("has no lines without areas", () => {
+    expect(outline([])).toEqual({ across: [], down: [] });
   });
 });
 
