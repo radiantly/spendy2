@@ -150,7 +150,7 @@ describe("the settings", () => {
       "CurrenciesSoon",
       "AccountsSoon",
       "SessionsSoon",
-      "Time machineSoon",
+      "Time machine",
     ]);
     await expect
       .element(settings().getByRole("button", { name: "Categories" }))

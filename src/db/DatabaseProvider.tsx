@@ -9,6 +9,7 @@ import {
 } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { watchDatabase, type LatestPart } from "../api/databaseUpdates.ts";
+import { reloadPage } from "../lib/reload.ts";
 import { saveRowNumberDigits, type Session } from "../lib/session.ts";
 import { DatabaseOpenError, openDatabase, type Database } from "./database.ts";
 import { DatabaseContext, type DatabaseState } from "./databaseContext.ts";
@@ -198,10 +199,14 @@ function DatabaseProvider({
     };
   }, [state, queryClient, session.token]);
 
+  // Set once leaving is meant to throw away what's unsaved (see reloadDiscardingChanges).
+  const discardingRef = useRef(false);
   useEffect(() => {
     if (!dirty) return;
     // Browsers show their own "leave site?" prompt; the message can't be customised.
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!discardingRef.current) event.preventDefault();
+    };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
@@ -222,6 +227,11 @@ function DatabaseProvider({
     }
   }
 
+  function reloadDiscardingChanges() {
+    discardingRef.current = true;
+    reloadPage();
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <DatabaseContext
@@ -232,6 +242,7 @@ function DatabaseProvider({
           dirty,
           saving,
           save,
+          reloadDiscardingChanges,
         }}
       >
         {children}

@@ -10,6 +10,7 @@ import {
 import {
   DATABASE_UPDATES_CLOSE,
   databaseUpdatesAuthSchema,
+  REWIND_WINDOW_MS,
   tokenSchema,
   type databaseUpdateSchema,
 } from "../../schemas.ts";
@@ -259,6 +260,35 @@ export class UserStore extends DurableObject<Env> {
   }
 
   /**
+   * Rewinds everything stored, sessions and all, to how it was at `time`
+   * (epoch milliseconds), which must be in the last REWIND_WINDOW_MS. The
+   * object restarts once it has answered, rewound, closing every socket.
+   * REWIND_UNAVAILABLE if the storage can't rewind to `time`, as local
+   * workerd can't to any.
+   */
+  async rewind(sessionId: string, time: number): Promise<RewindResponse> {
+    if (!this.isActiveSession(sessionId)) return { success: false, code: "UNAUTHORIZED" };
+
+    const now = Date.now();
+    if (time > now || time < now - REWIND_WINDOW_MS)
+      return { success: false, code: "REWIND_TIME_OUT_OF_RANGE" };
+
+    let bookmark: string;
+    try {
+      bookmark = await this.ctx.storage.getBookmarkForTime(time);
+    } catch {
+      return { success: false, code: "REWIND_UNAVAILABLE" };
+    }
+    // Its own bookmark, to undo the rewind with, isn't kept.
+    await this.ctx.storage.onNextSessionRestoreBookmark(bookmark);
+    // The rewind happens as the object restarts. Restarting here would fail
+    // this call, so it restarts once it has answered. Anything stored in
+    // between is replaced, as everything since `time` is.
+    setTimeout(() => this.ctx.abort(), 0);
+    return { success: true };
+  }
+
+  /**
    * Opens a socket that watches the database (see routes/users/updates.ts).
    * It's sent nothing until its first message authenticates it, which must
    * come within SOCKET_AUTH_TIMEOUT_SECONDS.
@@ -368,6 +398,10 @@ interface StreamedBody {
   body: ReadableStream<Uint8Array>;
   byteLength: number;
 }
+
+export type RewindResponse =
+  | { success: true }
+  | { success: false; code: "UNAUTHORIZED" | "REWIND_TIME_OUT_OF_RANGE" | "REWIND_UNAVAILABLE" };
 
 export type RegisterNewUserResponse =
   | { success: true }

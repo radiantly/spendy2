@@ -52,6 +52,12 @@ export const databaseUpdateSchema = z.strictObject({
   latestPart: z.strictObject({ index: z.int().nonnegative(), hash: z.hash("sha256") }).nullable(),
 });
 
+/**
+ * How far back a user can be rewound (see routes/users/rewind.ts): as far as
+ * a Durable Object's point-in-time recovery goes.
+ */
+export const REWIND_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
 /** The codes the server closes a database updates socket with. */
 export const DATABASE_UPDATES_CLOSE = {
   /** The token isn't for an active session of the user, or the session has ended since. */

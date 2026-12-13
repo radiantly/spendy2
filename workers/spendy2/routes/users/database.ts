@@ -96,7 +96,7 @@ const appendDatabasePart = createAuthenticatedRoute({
   tags: [DATABASE_TAG],
   summary: "Add database part",
   description:
-    "Use this to add a database part. When the database is edited, this API can be used to upload the changeset. If a database does not exist (part 0) use the [PUT API](#tag/database/GET/api/users/me/database/parts/{part}/tag/database/PUT/api/users/me/database/parts) instead.",
+    "Use this to add a database part. When the database is edited, this API can be used to upload the changeset. If a database does not exist (part 0) use the [PUT API](#tag/database/PUT/api/users/me/database/parts) instead.",
   middleware: [timing()],
   request: {
     body: {

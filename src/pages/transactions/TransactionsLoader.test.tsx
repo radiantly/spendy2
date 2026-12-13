@@ -32,6 +32,7 @@ const opening = (openingSince: number, rowNumberDigits: number | null = null) =>
   dirty: false,
   saving: false,
   save: async () => null,
+  reloadDiscardingChanges: () => {},
   holdUpdates: () => () => {},
 });
 

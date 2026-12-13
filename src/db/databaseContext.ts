@@ -58,6 +58,11 @@ export type DatabaseContextValue = {
    * null when there's no open database; network failures throw.
    */
   save: () => Promise<SaveResult | null>;
+  /**
+   * Loads the page again without the browser asking first: any unsaved
+   * changes are thrown away, on purpose.
+   */
+  reloadDiscardingChanges: () => void;
 };
 
 export const DatabaseContext = createContext<DatabaseContextValue | null>(null);

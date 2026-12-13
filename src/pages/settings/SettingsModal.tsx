@@ -12,6 +12,7 @@ import {
 } from "react-icons/fa6";
 import Toasts from "../../components/Toasts.tsx";
 import CategoriesSection from "./CategoriesSection.tsx";
+import TimeMachineSection from "./TimeMachineSection.tsx";
 import { SETTINGS_TOASTER } from "./toaster.ts";
 
 type Section = {
@@ -36,7 +37,8 @@ const SECTIONS: readonly Section[] = [
   {
     label: "Time machine",
     icon: FaClockRotateLeft,
-    summary: "Go back to an earlier version of your database.",
+    summary: "Go back in time.",
+    content: <TimeMachineSection />,
   },
 ];
 

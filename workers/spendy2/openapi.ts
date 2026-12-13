@@ -3,6 +3,7 @@ import type { Context, TypedResponse } from "hono";
 import type {
   ClientErrorStatusCode,
   ContentlessStatusCode,
+  ServerErrorStatusCode,
   StatusCode,
 } from "hono/utils/http-status";
 import { z } from "zod";
@@ -22,6 +23,7 @@ export const FIXED_RESPONSES = {
   INVALID_PART_LENGTH: 400,
   BROKEN_PART_CHAIN: 400,
   USER_VERSION_DECREASED: 400,
+  REWIND_TIME_OUT_OF_RANGE: 400,
   UNAUTHORIZED: 401,
   INVALID_LOGIN: 401,
   INVALID_LOGIN_OR_TIMED_OUT: 401,
@@ -31,7 +33,11 @@ export const FIXED_RESPONSES = {
   PRECONDITION_FAILED: 412,
   UPGRADE_REQUIRED: 426,
   RATE_LIMITED: 429,
-} as const satisfies Record<string, ContentlessStatusCode | ClientErrorStatusCode>;
+  REWIND_UNAVAILABLE: 501,
+} as const satisfies Record<
+  string,
+  ContentlessStatusCode | ClientErrorStatusCode | ServerErrorStatusCode
+>;
 
 type FixedResponseCode = keyof typeof FIXED_RESPONSES;
 
