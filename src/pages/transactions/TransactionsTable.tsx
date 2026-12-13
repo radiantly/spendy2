@@ -26,6 +26,7 @@ import type { TableActions } from "./ActionBar.tsx";
 import { columns, features, type CellEditor, type TotalContext } from "./columns.ts";
 import type { DisplayAmount } from "./displayAmount.ts";
 import { selectBetween, selectionAnchor, textOffsetAtPoint, wordAt } from "./caret.ts";
+import { cellsOf, copyText, splitPrefix, tabSeparated } from "./clipboard.ts";
 import { historyAvailable, type EditHandle } from "./editHandle.ts";
 import EditableCell, {
   type EditStart,
@@ -920,6 +921,141 @@ function TransactionsTable({
       },
     };
   }
+
+  /**
+   * Copies the selected cells (see clipboard.ts), and with `cut`, empties
+   * them as Delete does. Only while the grid itself has focus: a cell's
+   * input, or a header's menu, copies as it does. Not while picking a row,
+   * or with a header active. Several separate ranges can't be copied, as in
+   * a spreadsheet: there's no one block of cells to paste.
+   */
+  function handleCopy(event: globalThis.ClipboardEvent, cut: boolean) {
+    if (document.activeElement !== gridRef.current || !event.clipboardData) return;
+    if (picking !== null || activeHeader !== null || selection === null) return;
+    event.preventDefault();
+    const ranges = areas(selection);
+    if (ranges.length > 1) {
+      toast.error(`Can't ${cut ? "cut" : "copy"} several ranges at once`, { id: "clipboard" });
+      return;
+    }
+    const { top, bottom, left, right } = ranges[0]!;
+    const cells: string[][] = [];
+    for (let index = top; index <= bottom; index++) {
+      const row = rows[index]!;
+      const texts: string[] = [];
+      for (let column = left; column <= right; column++)
+        texts.push(copyText(columns[column]!.meta!, row));
+      cells.push(texts);
+    }
+    event.clipboardData.setData("text/plain", tabSeparated(cells));
+    if (cut) clearCells(ranges);
+  }
+
+  /**
+   * Pastes into the selected cells, as one change (see clipboard.ts). One
+   * value fills every selected cell. A block of them goes from the top left
+   * of the selection on, as far as the grid goes, and is selected; it can't
+   * go into several separate ranges. Each value is stored as typing it would
+   * be, but all or none: if one can't be, none is, and a toast says which
+   * and why. A value as the cell copies is left as it is. As for copying,
+   * only while the grid itself has focus, not picking or on a header.
+   */
+  function handlePaste(event: globalThis.ClipboardEvent) {
+    if (document.activeElement !== gridRef.current || !event.clipboardData) return;
+    if (picking !== null || activeHeader !== null || selection === null) return;
+    event.preventDefault();
+    const cells = cellsOf(event.clipboardData.getData("text/plain"));
+    const ranges = areas(selection);
+    // Each cell to paste into, with what's pasted into it.
+    const targets: { cell: CellPosition; text: string }[] = [];
+    let pasted: GridSelection | null = null;
+    let linesLeftOut = 0;
+    let columnsLeftOut = 0;
+    if (cells.length === 1 && cells[0]!.length === 1) {
+      const text = cells[0]![0]!;
+      // Each once, where ranges overlap, counting along the rows.
+      const seen = new Set<number>();
+      for (const area of ranges)
+        for (let row = area.top; row <= area.bottom; row++)
+          for (let column = area.left; column <= area.right; column++) {
+            const place = row * size.columns + column;
+            if (seen.has(place)) continue;
+            seen.add(place);
+            targets.push({ cell: { row, column }, text });
+          }
+    } else {
+      if (ranges.length > 1) {
+        toast.error("Can't paste several cells into several ranges", { id: "clipboard" });
+        return;
+      }
+      const { top, left } = ranges[0]!;
+      // Not Math.max(...): a long paste is more lines than it takes arguments.
+      const width = cells.reduce((widest, line) => Math.max(widest, line.length), 0);
+      linesLeftOut = Math.max(0, top + cells.length - size.rows);
+      columnsLeftOut = Math.max(0, left + width - size.columns);
+      cells
+        .slice(0, cells.length - linesLeftOut)
+        .forEach((line, down) =>
+          line
+            .slice(0, width - columnsLeftOut)
+            .forEach((text, across) =>
+              targets.push({ cell: { row: top + down, column: left + across }, text }),
+            ),
+        );
+      pasted = ranging(
+        { row: top, column: left },
+        { row: top + cells.length - linesLeftOut - 1, column: left + width - columnsLeftOut - 1 },
+      );
+    }
+
+    const changes: TransactionChange[] = [];
+    for (const { cell, text } of targets) {
+      const meta = columns[cell.column]!.meta!;
+      const editor = meta.editor;
+      const row = rows[cell.row]!;
+      if (!editor || text === copyText(meta, row)) continue;
+      const { prefix, text: typed } = editor.prefix ? splitPrefix(text) : { text };
+      const result = editor.parse(typed, row, { ...context, create: false, prefix });
+      if (!result.ok) {
+        const header = String(columns[cell.column]!.header);
+        toast.error(`Nothing was pasted. Row ${rowNumbers[cell.row]}, ${header}: ${result.error}`, {
+          id: "clipboard",
+        });
+        return;
+      }
+      if (!hasPatch(row, result.value))
+        changes.push({ id: row.id, field: editor.field, patch: result.value });
+    }
+    if (changes.length > 0) onCommit(changes);
+    if (pasted) select(pasted, pasted.active);
+    const leftOut = [
+      linesLeftOut > 0 &&
+        `${linesLeftOut} ${linesLeftOut === 1 ? "line" : "lines"} past the last row`,
+      columnsLeftOut > 0 &&
+        `${columnsLeftOut} ${columnsLeftOut === 1 ? "column" : "columns"} past the last column`,
+    ].filter(Boolean);
+    if (leftOut.length > 0)
+      toast(`Pasted what fits: ${leftOut.join(", and ")} left out`, { id: "clipboard" });
+  }
+
+  // With nothing selected to copy, and nothing editable focused, browsers
+  // send a copy or a cut to the body (Firefox), or the focused element
+  // (Chromium's copy, but not its cut): the document has them either way.
+  // A paste too.
+  const copied = useEffectEvent((event: globalThis.ClipboardEvent) =>
+    handleCopy(event, event.type === "cut"),
+  );
+  const pastedIn = useEffectEvent(handlePaste);
+  useEffect(() => {
+    document.addEventListener("copy", copied);
+    document.addEventListener("cut", copied);
+    document.addEventListener("paste", pastedIn);
+    return () => {
+      document.removeEventListener("copy", copied);
+      document.removeEventListener("cut", copied);
+      document.removeEventListener("paste", pastedIn);
+    };
+  }, []);
 
   function handleKeyDown(event: KeyboardEvent) {
     // Keys typed into a cell's input, or a header's menu, are theirs.

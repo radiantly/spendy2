@@ -5348,3 +5348,308 @@ describe("when the rows change under it", () => {
     ]);
   });
 });
+
+describe("copying and cutting", () => {
+  /**
+   * Presses `keys` (Ctrl+C by default), and gives what the copy or cut put
+   * on the clipboard, read as the event's handled, and whether the table
+   * took it from the browser.
+   */
+  async function clipboardAfter(keys = "{Control>}c{/Control}") {
+    let text: string | null = null;
+    let taken = false;
+    const listen = (event: ClipboardEvent) => {
+      text = event.clipboardData?.getData("text/plain") ?? null;
+      taken = event.defaultPrevented;
+    };
+    document.addEventListener("copy", listen);
+    document.addEventListener("cut", listen);
+    try {
+      await userEvent.keyboard(keys);
+    } finally {
+      document.removeEventListener("copy", listen);
+      document.removeEventListener("cut", listen);
+    }
+    return { text, taken };
+  }
+
+  it("copies the active cell with Ctrl+C, as editing it shows", async () => {
+    await activate("Corner Market", COUNTERPARTY);
+
+    expect(await clipboardAfter()).toEqual({ text: "Corner Market", taken: true });
+  });
+
+  it("copies a range a line to a row, its cells apart by tabs, amounts with their currency", async () => {
+    await activate("Corner Market", COUNTERPARTY);
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{ArrowRight}{/Shift}");
+
+    const { text } = await clipboardAfter();
+
+    // Shop 1 has no category, and money in; amounts keep the decimals they're stored with.
+    expect(text).toBe(
+      [
+        "Corner Market\tGroceries\tUSD 1,234.50",
+        "Shop 1\t\tUSD +0.3333",
+        "Shop 2\tGroceries\tUSD 0.02",
+      ].join("\n"),
+    );
+  });
+
+  it("copies whole rows selected by their numbers", async () => {
+    await renderTable();
+    await userEvent.click(page.elementLocator(numberFor("Corner Market")));
+
+    const { text } = await clipboardAfter();
+
+    expect(text).toBe("2026-10-10\tEveryday Checking\tCorner Market\tGroceries\tUSD 1,234.50\t");
+  });
+
+  it("refuses to copy several ranges, saying so", async () => {
+    await activate("Corner Market", COUNTERPARTY);
+    await userEvent.click(cellOf("Shop 2", CATEGORY), { modifiers: ["Control"] });
+
+    expect(await clipboardAfter()).toEqual({ text: "", taken: true });
+    await expect.element(page.getByText("Can't copy several ranges at once")).toBeVisible();
+  });
+
+  it("refuses to copy a range with cells taken out of it", async () => {
+    await activate("Corner Market", COUNTERPARTY);
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+    await userEvent.click(cellOf("Shop 1", COUNTERPARTY), { modifiers: ["Control"] });
+
+    expect(await clipboardAfter()).toEqual({ text: "", taken: true });
+  });
+
+  it("leaves copying to a cell's input while it's edited", async () => {
+    await renderTable();
+    await userEvent.dblClick(cellOf("Corner Market", COUNTERPARTY));
+    await expect.element(input()).toHaveFocus();
+
+    const { taken } = await clipboardAfter();
+
+    expect(taken).toBe(false);
+  });
+
+  it("leaves copying alone while the grid isn't focused, though a cell's selected", async () => {
+    await activate("Corner Market", COUNTERPARTY);
+    grid().element().blur();
+
+    expect((await clipboardAfter()).taken).toBe(false);
+  });
+
+  it("cuts with Ctrl+X: copies, then empties what can be empty, as one change", async () => {
+    await activate("Corner Market", CATEGORY);
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+
+    const { text } = await clipboardAfter("{Control>}x{/Control}");
+
+    expect(text).toBe("Groceries\tUSD 1,234.50");
+    expect(onCommit.mock.calls).toEqual([
+      [
+        [
+          { id: "t0", field: "category", patch: { category: null } },
+          { id: "t0", field: "amount", patch: usd(0) },
+        ],
+      ],
+    ]);
+  });
+
+  it("refuses to cut several ranges, changing nothing", async () => {
+    await activate("Corner Market", CATEGORY);
+    await userEvent.click(cellOf("Shop 2", CATEGORY), { modifiers: ["Control"] });
+
+    expect(await clipboardAfter("{Control>}x{/Control}")).toEqual({ text: "", taken: true });
+    await expect.element(page.getByText("Can't cut several ranges at once")).toBeVisible();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe("pasting", () => {
+  /**
+   * Pastes `text` with Ctrl+V, the grid focused: put on the clipboard as
+   * copying it from a field would. Gives whether the table took the paste.
+   * (Firefox leaves out the text of a paste event made here, so it's a real one.)
+   */
+  async function paste(text: string) {
+    const field = document.createElement("textarea");
+    field.value = text;
+    document.body.append(field);
+    field.select();
+    await userEvent.keyboard("{Control>}c{/Control}");
+    field.remove();
+    grid().element().focus();
+    let taken = false;
+    const listen = (event: Event) => (taken = event.defaultPrevented);
+    document.addEventListener("paste", listen);
+    try {
+      await userEvent.keyboard("{Control>}v{/Control}");
+    } finally {
+      document.removeEventListener("paste", listen);
+    }
+    return taken;
+  }
+
+  it("pastes one value into the active cell, as typing it would", async () => {
+    await activate("Corner Market", COUNTERPARTY);
+
+    expect(await paste("Corner Shop")).toBe(true);
+
+    expect(onCommit).toHaveBeenCalledWith([
+      { id: "t0", field: "counterparty", patch: { counterparty: "Corner Shop" } },
+    ]);
+  });
+
+  it("fills every selected cell, across ranges, with one value, as one change", async () => {
+    await activate("Corner Market", REMARKS);
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    await userEvent.click(cellOf("Shop 3", REMARKS), { modifiers: ["Control"] });
+
+    await paste("Weekly shop");
+
+    expect(onCommit.mock.calls).toEqual([
+      [
+        [
+          { id: "t0", field: "remarks", patch: { remarks: "Weekly shop" } },
+          { id: "t1", field: "remarks", patch: { remarks: "Weekly shop" } },
+          { id: "t3", field: "remarks", patch: { remarks: "Weekly shop" } },
+        ],
+      ],
+    ]);
+  });
+
+  it("pastes a block from the active cell on, and selects it", async () => {
+    await activate("Shop 1", COUNTERPARTY);
+
+    await paste("Bakery\tGroceries\nButcher\t");
+
+    expect(onCommit.mock.calls).toEqual([
+      [
+        [
+          { id: "t1", field: "counterparty", patch: { counterparty: "Bakery" } },
+          { id: "t1", field: "category", patch: { category: "Groceries" } },
+          { id: "t2", field: "counterparty", patch: { counterparty: "Butcher" } },
+          { id: "t2", field: "category", patch: { category: null } },
+        ],
+      ],
+    ]);
+    expect(selectedCells()).toEqual(
+      [
+        cellOf("Shop 1", COUNTERPARTY),
+        cellOf("Shop 1", CATEGORY),
+        cellOf("Shop 2", COUNTERPARTY),
+        cellOf("Shop 2", CATEGORY),
+      ].map((cell) => cell.element()),
+    );
+    expect(activeCell()).toBe(cellOf("Shop 1", COUNTERPARTY).element());
+  });
+
+  it("pastes a block from the top left of the selected range", async () => {
+    await activate("Shop 2", CATEGORY);
+    await userEvent.keyboard("{Shift>}{ArrowUp}{ArrowLeft}{/Shift}");
+
+    await paste("A\tGroceries\nB\tGroceries");
+
+    expect(onCommit.mock.calls[0]![0]!.map(({ id, field }) => `${id} ${field}`)).toEqual([
+      "t1 counterparty",
+      "t1 category",
+      "t2 counterparty",
+    ]);
+  });
+
+  it("sets an amount's currency too, or keeps the row's for a number alone", async () => {
+    await activate("Corner Market", AMOUNT);
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+    await paste("EUR 12.50\n+3");
+
+    expect(onCommit).toHaveBeenCalledWith([
+      { id: "t0", field: "amount", patch: { currency: "EUR", amount: -1250, decimals: 2 } },
+      { id: "t1", field: "amount", patch: usd(30_000, 4) },
+    ]);
+  });
+
+  it("leaves a cell pasted as it copies as it is", async () => {
+    await activate("Corner Market", CATEGORY);
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+
+    await paste("Groceries\tUSD 1,234.50");
+
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("pastes nothing if a value can't be stored, saying which and why", async () => {
+    await activate("Corner Market", COUNTERPARTY);
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
+
+    await paste("Bakery\tGroceries\nButcher\tNo such category");
+
+    expect(onCommit).not.toHaveBeenCalled();
+    await expect.element(page.getByText(/^Nothing was pasted\. Row 2, Category: /)).toBeVisible();
+  });
+
+  it("pastes what fits of a block running past the last row, saying what's left out", async () => {
+    const shown = rows.slice(0, 3);
+    await render(table(CATEGORIES, shown));
+    await makeActive("Shop 2", REMARKS);
+
+    await paste("one\ttwo\nthree\nfour");
+
+    expect(onCommit).toHaveBeenCalledWith([
+      { id: "t2", field: "remarks", patch: { remarks: "one" } },
+    ]);
+    await expect
+      .element(
+        page.getByText(
+          "Pasted what fits: 2 lines past the last row, and 1 column past the last column left out",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("refuses a block into several ranges, saying so", async () => {
+    await activate("Corner Market", REMARKS);
+    await userEvent.click(cellOf("Shop 3", REMARKS), { modifiers: ["Control"] });
+
+    await paste("a\nb");
+
+    expect(onCommit).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByText("Can't paste several cells into several ranges"))
+      .toBeVisible();
+  });
+
+  it("leaves pasting to a cell's input while it's edited", async () => {
+    await renderTable();
+    await userEvent.dblClick(cellOf("Corner Market", COUNTERPARTY));
+    await expect.element(input()).toHaveFocus();
+
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    input().element().dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("is one undo: the change is committed once", async () => {
+    await activate("Corner Market", REMARKS);
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+
+    await paste("a\nb\nc");
+
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("pastes what was copied, with the keys", async () => {
+    await activate("Corner Market", CATEGORY);
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}{Control>}c{/Control}");
+    await makeActive("Shop 1", CATEGORY);
+
+    await userEvent.keyboard("{Control>}v{/Control}");
+
+    expect(onCommit).toHaveBeenCalledWith([
+      { id: "t1", field: "category", patch: { category: "Groceries" } },
+      // In the row's own currency, it keeps the decimals it's stored with, as typing does.
+      { id: "t1", field: "amount", patch: usd(-12_345_000, 4) },
+    ]);
+  });
+});
