@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import pkg from "../../package.json" with { type: "json" };
 import users from "./routes/users/index.ts";
 import { databaseTag } from "./routes/users/database.ts";
+import { rewindTag } from "./routes/users/rewind.ts";
 import auth, { authTag } from "./routes/auth.ts";
 
 const app = new OpenAPIHono<{ Bindings: Env }>().basePath("/api");
@@ -46,7 +47,7 @@ Spendy2 password: \`examplepassword\`
 To upload and download, first clone https://github.com/radiantly/spendy2 and then npm ci.
 Then use the pull-database and push-database script.
 
-The schema is quite self-documented, so you can read the table creation statements from sqlite_master for details.
+The schema is quite self-documented, so you can read the table creation statements from sqlite_master for details. Add foreign currency transactions with their original transaction amount to the transactions table. The site has automatic currency conversion. Only add to the conversions table if it is not an estimated amount (e.g. the amount shows up in the statement and is what you are charged).
 
 A statement is usually generated once every month and sent as an attachment, use this as the source of truth and review any previously added transactions from raw emails.
 PDF statements use one of the following passwords: \`xxxxxxxxxx\`, \`xxxxxxxxxxx\`
@@ -58,7 +59,7 @@ This prompt uses the plain text password, and an alternative would be to use the
       `,
     },
     // in the order they're listed
-    tags: [authTag, databaseTag(databaseTables)],
+    tags: [authTag, databaseTag(databaseTables), rewindTag],
   };
 }
 

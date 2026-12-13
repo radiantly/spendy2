@@ -3,14 +3,17 @@ import { z } from "zod";
 import { createAuthenticatedRoute } from "../../middleware/requireAuth.ts";
 import { fixedResponse } from "../../openapi.ts";
 
-export const REWIND_TAG = "Time Machine";
+export const rewindTag = {
+  name: "Time Machine",
+  description: "Go back in time!",
+};
 
 const rewind = new OpenAPIHono<{ Bindings: Env }>();
 
 const rewindUser = createAuthenticatedRoute({
   method: "post",
   path: "/rewind",
-  tags: [REWIND_TAG],
+  tags: [rewindTag.name],
   summary: "Rewind",
   description: `All data pertaining to the user on the server is replaced by what existed at the specified timestamp. This includes the encrypted database, but is also inclusive of settings and account details.
   
