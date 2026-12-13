@@ -13,6 +13,7 @@ import { resolvePeriod, type NaiveDate, type PeriodChoice } from "../../lib/peri
 import { fallbackAmount } from "../../lib/rates/fallback.ts";
 import { EURO, type Rates } from "../../lib/rates/rates.ts";
 import { nameFinder } from "./fields.ts";
+import { EMPTY_SEARCH, textMatcher, type SearchQuery } from "./search.ts";
 
 export type SortDirection = "ascending" | "descending";
 
@@ -81,6 +82,14 @@ export type TransactionsView = {
   showDuplicates: boolean;
   /** Whether those marked as a transfer to another account (see marks.ts) are shown. */
   showTransfers: boolean;
+  /**
+   * What a counterparty, or remarks, must have to be shown (see
+   * `textMatcher`): every one while it's empty, or its regular expression
+   * can't be one. Remarks are matched as they show, empty where there are
+   * none.
+   */
+  counterpartyFilter: SearchQuery;
+  remarksFilter: SearchQuery;
 };
 
 export const DEFAULT_VIEW: TransactionsView = {
@@ -93,6 +102,8 @@ export const DEFAULT_VIEW: TransactionsView = {
   currencyByAccount: false,
   showDuplicates: false,
   showTransfers: false,
+  counterpartyFilter: EMPTY_SEARCH,
+  remarksFilter: EMPTY_SEARCH,
 };
 
 /** Whether a filter by `values` hides any of them. */
@@ -113,6 +124,8 @@ export const filters = {
     hidesAny(categories, view.hiddenCategories),
   amount: (view: TransactionsView, currencies: readonly string[]) =>
     view.flow !== "all" || hiddenAmong(view.currencies, currencies).size > 0,
+  counterparty: (view: TransactionsView) => textMatcher(view.counterpartyFilter) !== null,
+  remarks: (view: TransactionsView) => textMatcher(view.remarksFilter) !== null,
 };
 
 /** What the filters by a list of values list, to check or uncheck. */
@@ -151,7 +164,9 @@ export function anyFiltered(
     leavesOutLatest(view, latest, today) ||
     filters.account(view, lists.accounts) ||
     filters.category(view, lists.categories) ||
-    filters.amount(view, lists.currencies)
+    filters.amount(view, lists.currencies) ||
+    filters.counterparty(view) ||
+    filters.remarks(view)
   );
 }
 
@@ -335,6 +350,10 @@ function hiderFor(view: TransactionsView, names: ViewNames, today: NaiveDate) {
       : (row: ListedTransaction) => row.currency;
     checks.push((row) => currencyShown(currencies, currencyOf(row)));
   }
+  const counterparty = textMatcher(view.counterpartyFilter);
+  if (counterparty) checks.push((row) => counterparty(row.counterparty));
+  const remarks = textMatcher(view.remarksFilter);
+  if (remarks) checks.push((row) => remarks(row.remarks ?? ""));
   return (row: ListedTransaction): keyof Hidden | null => {
     if (!view.showDuplicates && row.duplicate_of !== null) return "uncounted";
     if (!view.showTransfers && row.transfer_account !== null) return "uncounted";

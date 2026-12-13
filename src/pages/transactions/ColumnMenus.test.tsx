@@ -175,13 +175,13 @@ describe("opening and closing", () => {
     await expect.element(menu("Date")).not.toBeInTheDocument();
   });
 
-  it("opens the active header's menu with Enter, from the first row", async () => {
+  it("opens the active header's menu with Enter, from the first row, on its current choice", async () => {
     await renderTable();
-    await userEvent.click(page.getByText("Shop 1", { exact: true }));
+    await userEvent.click(page.getByRole("row").nth(1).getByRole("gridcell").first());
     await userEvent.keyboard("{ArrowUp}{Enter}");
 
-    await expect.element(menu("Counterparty")).toBeVisible();
-    await expect.element(radio("A to Z")).toHaveFocus();
+    await expect.element(menu("Date")).toBeVisible();
+    await expect.element(radio("Recent transactions first")).toHaveFocus();
   });
 
   it("opens it with Alt+Down, and Space", async () => {
@@ -546,7 +546,7 @@ describe("picking the choice that's already picked", () => {
 });
 
 describe("the counterparty menu", () => {
-  it("only sorts", async () => {
+  it("sorts, and has no list to filter by", async () => {
     await renderTable();
     await open("Counterparty");
 
@@ -938,7 +938,7 @@ describe("the amount menu", () => {
 });
 
 describe("the remarks menu", () => {
-  it("only sorts", async () => {
+  it("sorts, and has no list to filter by", async () => {
     await renderTable();
     await open("Remarks");
 
@@ -946,6 +946,211 @@ describe("the remarks menu", () => {
 
     expect(view.sort).toEqual({ column: "remarks", direction: "ascending" });
     expect(page.getByRole("checkbox").query()).toBeNull();
+  });
+});
+
+describe.each([
+  ["Counterparty", "Filter counterparties", "counterpartyFilter"],
+  ["Remarks", "Filter remarks", "remarksFilter"],
+] as const)("the %s menu's filter by text", (column, label, key) => {
+  const field = () => menu(column).getByRole("searchbox", { name: label });
+  const toggle = (name: string) => menu(column).getByRole("button", { name });
+  /** Where the caret is in the field. */
+  const caret = () => (field().element() as HTMLInputElement).selectionStart;
+
+  /** Opens the menu from the keyboard: on the column's header, from its first row. */
+  async function openByKeyboard() {
+    const index = column === "Counterparty" ? 2 : 5;
+    await userEvent.click(page.getByRole("row").nth(1).getByRole("gridcell").nth(index));
+    await userEvent.keyboard("{ArrowUp}{Enter}");
+    await expect.element(menu(column)).toBeVisible();
+  }
+
+  describe("keys", () => {
+    it("opens from the keyboard in the field, ready to type", async () => {
+      await renderTable();
+
+      await openByKeyboard();
+      await userEvent.keyboard("corner");
+
+      await expect.element(field()).toHaveFocus();
+      expect(view[key].text).toBe("corner");
+    });
+
+    it("moves on from the field with Up and Down, as from any choice", async () => {
+      await renderTable();
+      await openByKeyboard();
+
+      await userEvent.keyboard("{ArrowUp}");
+      await expect.element(radio("Z to A")).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(field()).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(toggle("Match case")).toHaveFocus();
+    });
+
+    it("moves the caret with Left, Right, Home and End", async () => {
+      await renderTable();
+      await openByKeyboard();
+      await userEvent.keyboard("corner");
+
+      await userEvent.keyboard("{Home}");
+      expect(caret()).toBe(0);
+      await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+      expect(caret()).toBe(2);
+      await userEvent.keyboard("{ArrowLeft}");
+      expect(caret()).toBe(1);
+      await userEvent.keyboard("{End}");
+      expect(caret()).toBe(6);
+      await expect.element(field()).toHaveFocus();
+    });
+
+    it("types a space, rather than picking", async () => {
+      await renderTable();
+      await openByKeyboard();
+
+      await userEvent.keyboard("corner market");
+
+      expect(view[key].text).toBe("corner market");
+    });
+
+    it("closes with Escape, keeping what's typed, back on the header", async () => {
+      await renderTable();
+      await openByKeyboard();
+      await userEvent.keyboard("corner");
+
+      await userEvent.keyboard("{Escape}");
+
+      await expect.element(menu(column)).not.toBeInTheDocument();
+      expect(view[key].text).toBe("corner");
+      await expect.element(grid()).toHaveFocus();
+      expect(active()).toBe(header(column).element());
+    });
+
+    it("closes with Enter, keeping what's typed, going on to the column's first cell", async () => {
+      await renderTable();
+      await openByKeyboard();
+      await userEvent.keyboard("corner");
+
+      await userEvent.keyboard("{Enter}");
+
+      await expect.element(menu(column)).not.toBeInTheDocument();
+      expect(view[key].text).toBe("corner");
+      await expect.element(grid()).toHaveFocus();
+    });
+  });
+
+  it("is empty at first, with matching case and a regular expression off", async () => {
+    await renderTable();
+    await open(column);
+
+    await expect.element(field()).toHaveValue("");
+    await expect.element(field()).toHaveAttribute("placeholder", "Contains");
+    await expect.element(toggle("Match case")).toHaveAttribute("aria-pressed", "false");
+    await expect.element(toggle("Use regular expression")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps the text typed, and the toggles pressed, in the view", async () => {
+    await renderTable();
+    await open(column);
+
+    await userEvent.fill(field(), "Corner");
+    await userEvent.click(toggle("Match case"));
+    await userEvent.click(toggle("Use regular expression"));
+
+    expect(view[key]).toEqual({ text: "Corner", matchCase: true, regex: true });
+    await expect.element(toggle("Match case")).toHaveAttribute("aria-pressed", "true");
+    // The other column's is left as it is.
+    const other = key === "counterpartyFilter" ? "remarksFilter" : "counterpartyFilter";
+    expect(view[other]).toEqual(DEFAULT_VIEW[other]);
+  });
+
+  it("keeps focus in the field as a toggle is pressed", async () => {
+    await renderTable();
+    await open(column);
+    await userEvent.click(field());
+
+    await userEvent.click(toggle("Match case"));
+
+    await expect.element(field()).toHaveFocus();
+  });
+
+  it("shows what the view has", async () => {
+    view = { ...DEFAULT_VIEW, [key]: { text: "shop", matchCase: true, regex: false } };
+    await renderTable();
+    await open(column);
+
+    await expect.element(field()).toHaveValue("shop");
+    await expect.element(toggle("Match case")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("says so while the regular expression can't be one", async () => {
+    await renderTable();
+    await open(column);
+    await userEvent.click(toggle("Use regular expression"));
+
+    await userEvent.fill(field(), "corner(");
+
+    await expect.element(field()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(field()).toHaveAccessibleErrorMessage("Invalid regex");
+
+    await userEvent.fill(field(), "corner()");
+
+    await expect.element(field()).not.toHaveAttribute("aria-invalid");
+    await expect.element(menu(column).getByText("Invalid regex")).not.toBeInTheDocument();
+  });
+
+  it("takes the text as it is without a regular expression, so it's never invalid", async () => {
+    await renderTable();
+    await open(column);
+
+    await userEvent.fill(field(), "corner(");
+
+    await expect.element(field()).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("marks the header filtered while there's text to have", async () => {
+    await renderTable();
+    await open(column);
+
+    await userEvent.fill(field(), "Corner");
+
+    await expect.element(headerButton(column)).toHaveAccessibleName(`${column} (filtered)`);
+  });
+
+  it("doesn't mark the header filtered while the regular expression can't be one", async () => {
+    await renderTable();
+    await open(column);
+    await userEvent.click(toggle("Use regular expression"));
+
+    await userEvent.fill(field(), "corner(");
+
+    await expect.element(headerButton(column)).toHaveAccessibleName(column);
+  });
+
+  // The menu scrolls: a tooltip inside it would have it scroll sideways, or be cut off.
+  it("shows its toggles' tooltips over the menu, which doesn't scroll sideways", async () => {
+    await renderTable();
+    await open(column);
+    const menuElement = menu(column).element();
+    expect(menuElement.scrollWidth).toBe(menuElement.clientWidth);
+    const regex = toggle("Use regular expression");
+    const tooltip = () =>
+      document.getElementById(regex.element().getAttribute("aria-labelledby")!)!;
+
+    await regex.hover();
+
+    await expect.poll(() => tooltip().matches(":popover-open")).toBe(true);
+    await expect.poll(() => getComputedStyle(tooltip()).opacity).toBe("1");
+    expect(menuElement.scrollWidth).toBe(menuElement.clientWidth);
+    const box = tooltip().getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(innerWidth);
+    expect(box.bottom).toBeLessThanOrEqual(regex.element().getBoundingClientRect().top);
+
+    await field().hover();
+
+    // Faded, it closes again.
+    await expect.poll(() => tooltip().matches(":popover-open")).toBe(false);
   });
 });
 

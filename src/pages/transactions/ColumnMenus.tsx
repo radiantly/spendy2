@@ -27,6 +27,9 @@ import HeaderMenu, {
   type GridMenuProps,
   type HeaderProps,
 } from "./HeaderMenu.tsx";
+import { SearchToggles } from "./IconButton.tsx";
+import { searchPattern, type SearchQuery } from "./search.ts";
+import { useTooltips } from "./tooltips.ts";
 import {
   filters,
   hiddenAmong,
@@ -315,10 +318,68 @@ function CounterpartyMenu({ header, view, onViewChange }: MenuProps) {
       {...header}
       column="counterparty"
       sorted={sortedBy(view.sort, "counterparty")}
-      filtered={false}
+      filtered={filters.counterparty(view)}
     >
       <TextSort column="counterparty" view={view} onViewChange={onViewChange} />
+      <TextFilter
+        label="Filter counterparties"
+        query={view.counterpartyFilter}
+        onChange={(counterpartyFilter) => onViewChange({ ...view, counterpartyFilter })}
+      />
     </HeaderMenu>
+  );
+}
+
+/**
+ * Filtering a column of text by what it has: a field for the text, with
+ * toggles for matching case and for a regular expression, as the action
+ * bar's search has. While the regular expression can't be one, the field's
+ * outlined red and says so.
+ */
+function TextFilter({
+  label,
+  query,
+  onChange,
+}: {
+  label: string;
+  query: SearchQuery;
+  onChange: (query: SearchQuery) => void;
+}) {
+  const errorId = useId();
+  const tooltips = useTooltips();
+  const invalid = searchPattern(query)?.ok === false;
+
+  return (
+    <MenuGroup title="Filter">
+      <div className="px-3 pt-0.5 pb-1.5">
+        <div
+          className={`flex h-9 w-full min-w-60 items-center gap-2 rounded-md border bg-field pr-1 pl-2.5 ${
+            invalid
+              ? "border-danger outline-1 -outline-offset-2 outline-danger"
+              : "border-line has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-focus"
+          }`}
+        >
+          <input
+            type="search"
+            aria-label={label}
+            placeholder="Contains"
+            value={query.text}
+            // Names and regular expressions aren't words to correct.
+            spellCheck={false}
+            onChange={(event) => onChange({ ...query, text: event.target.value })}
+            aria-invalid={invalid || undefined}
+            aria-errormessage={invalid ? errorId : undefined}
+            className="min-w-0 grow bg-transparent text-sm outline-none placeholder:text-ink-muted"
+          />
+          <SearchToggles query={query} change={onChange} tooltips={tooltips} />
+        </div>
+        {invalid && (
+          <p id={errorId} className="pt-1 text-xs text-danger">
+            Invalid regex
+          </p>
+        )}
+      </div>
+    </MenuGroup>
   );
 }
 
@@ -554,9 +615,14 @@ function RemarksMenu({ header, view, onViewChange }: MenuProps) {
       {...header}
       column="remarks"
       sorted={sortedBy(view.sort, "remarks")}
-      filtered={false}
+      filtered={filters.remarks(view)}
     >
       <TextSort column="remarks" view={view} onViewChange={onViewChange} />
+      <TextFilter
+        label="Filter remarks"
+        query={view.remarksFilter}
+        onChange={(remarksFilter) => onViewChange({ ...view, remarksFilter })}
+      />
     </HeaderMenu>
   );
 }

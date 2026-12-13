@@ -10,8 +10,9 @@ import type { ParseResult } from "./fields.ts";
 import type { CellPosition } from "./grid.ts";
 
 /**
- * What the action bar's search looks for: `text` as typed, or as a regular
- * expression, in any case, or only in the case typed.
+ * What a search looks for, the action bar's or a column's filter's: `text`
+ * as typed, or as a regular expression, in any case, or only in the case
+ * typed.
  */
 export type SearchQuery = { text: string; regex: boolean; matchCase: boolean };
 
@@ -46,6 +47,20 @@ export function searchPattern(query: SearchQuery): ParseResult<RegExp> | null {
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * Whether a text has what `query` looks for, as a filter by it keeps those
+ * that do. Null while it looks for nothing, or its regular expression can't
+ * be one: a filter by it keeps every text then. A match of nothing counts,
+ * so `^$` keeps empty texts.
+ */
+export function textMatcher(query: SearchQuery): ((text: string) => boolean) | null {
+  const pattern = searchPattern(query);
+  if (pattern === null || !pattern.ok) return null;
+  // Not global: a global pattern's test() carries on from its last match.
+  const once = new RegExp(pattern.value.source, pattern.value.flags.replace("g", ""));
+  return (text) => once.test(text);
 }
 
 /**

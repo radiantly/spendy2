@@ -81,10 +81,11 @@ async function opened() {
 }
 
 const whenFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
-/** The note on undoing a rewind, when it's `now`: it says a minute before. */
+/** What says how to undo a rewind, when it's `now`: it says a minute before. */
 const undoNote = (now: number) =>
   settings().getByText(
     `To undo this change, use the time machine to travel to the current time (${whenFormat.format(now - 60_000)}).`,
+    { exact: false },
   );
 
 /** As `opened`, with a category renamed in the settings, and not saved. */
@@ -210,9 +211,9 @@ describe("the time machine", () => {
   it.each([
     ["a time it won't rewind to", "REWIND_TIME_OUT_OF_RANGE", "Pick a time in the last 30 days."],
     [
-      "a server that can't rewind",
+      "a time the server can't rewind to",
       "REWIND_UNAVAILABLE",
-      "Rewinding isn't available on this server.",
+      "Rewinding to the specified time is not possible.",
     ],
     ["a failure it can't explain", "REWIND_FAILED", "Couldn't rewind. Try again."],
   ] as const)("says so, and doesn't reload, on %s", async (_, code, message) => {

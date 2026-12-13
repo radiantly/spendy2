@@ -23,9 +23,12 @@ export type HeaderMenuHandle = {
   open: () => void;
 };
 
-/** A menu's choices, which its keys move through: its options, then its actions. */
+/** A field in a menu to type in, as a filter by text has (see ColumnMenus' TextFilter). */
+const TEXT_FIELD = "input[type=search]:enabled";
+
+/** A menu's choices, which its keys move through: its options, its fields, then its actions. */
 // Not disabled ones: they can't be focused.
-const CHOICES = "input[type=radio]:enabled, input[type=checkbox]:enabled, button:enabled";
+const CHOICES = `input[type=radio]:enabled, input[type=checkbox]:enabled, ${TEXT_FIELD}, button:enabled`;
 
 /** The id of the menu its items are in, for the actions to close it. */
 const MenuIdContext = createContext<string | undefined>(undefined);
@@ -57,8 +60,9 @@ type MenuButtonProps = GridMenuProps & {
  * and isn't clipped by the cell. The browser opens and closes it: pressing
  * outside it or Escape closes it, as does opening another header's, and
  * Escape puts focus back where it was. Opened from the keyboard, it focuses
- * its current choice (see `open`); opened by pointer, itself, so the keyboard
- * still works in it without a focus ring on a choice the pointer didn't pick.
+ * its field to type in, or else its current choice (see `focusChoice`);
+ * opened by pointer, itself, so the keyboard still works in it without a
+ * focus ring on a choice the pointer didn't pick.
  *
  * The button isn't in the tab order: the grid's keyboard reaches the headers
  * (see TransactionsTable).
@@ -86,12 +90,22 @@ export function MenuButton({ anchor, face, name, menuRef, onDone, children }: Me
    * and End) move through every choice, across the groups, without picking
    * one; Space picks or toggles it, as the inputs do themselves; Enter is
    * done with the menu. On an action (see ActionItem), Space and Enter do it,
-   * as a button's own keys. Other inputs (a custom range's dates) keep their
-   * own keys.
+   * as a button's own keys. In a field to type in, Up and Down move on too,
+   * but Left, Right, Home and End move the caret, and Escape closes the menu
+   * at once, keeping what's typed. Other inputs (a custom range's dates) keep
+   * their own keys.
    */
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const menu = event.currentTarget;
     const target = event.target as HTMLElement;
+    const typing = target.matches(TEXT_FIELD);
+    if (event.key === "Escape" && typing) {
+      // A search field's own Escape clears it first, and closes nothing.
+      event.preventDefault();
+      menu.hidePopover();
+      return;
+    }
+    if (typing && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     if (event.key === "Enter") {
       if (target instanceof HTMLButtonElement) return;
       event.preventDefault();
@@ -231,9 +245,13 @@ function HeaderMenu({ column, label, sorted, filtered, children, ...menu }: Head
   );
 }
 
-/** Focuses the menu's current choice, as a select would, or its first. */
+/**
+ * Focuses the menu's field to type in, ready for it, or else its current
+ * choice, as a select would, or its first.
+ */
 function focusChoice(menu: HTMLElement) {
   (
+    menu.querySelector<HTMLInputElement>(TEXT_FIELD) ??
     menu.querySelector<HTMLInputElement>("input:checked") ??
     menu.querySelector<HTMLElement>(CHOICES)
   )?.focus();

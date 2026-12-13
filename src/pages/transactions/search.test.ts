@@ -8,6 +8,7 @@ import {
   matchNumber,
   nextMatch,
   searchPattern,
+  textMatcher,
   type SearchQuery,
 } from "./search.ts";
 
@@ -71,6 +72,44 @@ describe("searchPattern", () => {
 
   it("takes text that would be an invalid regular expression as it is", () => {
     expect(found("(", "Fee (late)")).toEqual([{ start: 4, end: 5 }]);
+  });
+});
+
+describe("textMatcher", () => {
+  const matcher = (text: string, options: SearchOptions = {}) =>
+    textMatcher({ ...EMPTY_SEARCH, ...options, text });
+  const keeps = (text: string, cell: string, options: SearchOptions = {}) =>
+    matcher(text, options)!(cell);
+
+  it("keeps every text while there's nothing to look for, or no regular expression", () => {
+    expect(matcher("")).toBeNull();
+    expect(matcher("corner(", REGEX)).toBeNull();
+  });
+
+  it("keeps a text that has what's typed, in any case unless matching case", () => {
+    expect(keeps("market", "Corner Market")).toBe(true);
+    expect(keeps("market", "Corner Market", { matchCase: true })).toBe(false);
+    expect(keeps("Market", "Corner Market", { matchCase: true })).toBe(true);
+    expect(keeps("fields", "Corner Market")).toBe(false);
+  });
+
+  it("takes what's typed as it is, and a regular expression as one", () => {
+    expect(keeps("a.b", "axb")).toBe(false);
+    expect(keeps("a.b", "a.b")).toBe(true);
+    expect(keeps("^corner", "Corner Market", REGEX)).toBe(true);
+    expect(keeps("^market", "Corner Market", REGEX)).toBe(false);
+  });
+
+  it("keeps an empty text for a match of nothing", () => {
+    expect(keeps("^$", "", REGEX)).toBe(true);
+    expect(keeps("^$", "Weekly shop", REGEX)).toBe(false);
+  });
+
+  // A global pattern's test() would start the next text where the last match ended.
+  it("gives the same answer for a text however many it's asked about", () => {
+    const keep = matcher("shop")!;
+
+    expect(["Shop 1", "Shop 2", "Shop 3"].map((cell) => keep(cell))).toEqual([true, true, true]);
   });
 });
 

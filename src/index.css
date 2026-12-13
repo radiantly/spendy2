@@ -132,6 +132,12 @@
   body {
     @apply bg-canvas font-sans text-ink antialiased;
   }
+
+  /* Chrome and Safari draw a clear button in a search field with text,
+     which doesn't match the fields' own buttons. */
+  input[type="search"]::-webkit-search-cancel-button {
+    appearance: none;
+  }
 }
 
 /*

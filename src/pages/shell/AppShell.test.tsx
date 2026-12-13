@@ -1814,6 +1814,25 @@ describe("switching pages", () => {
         await expect.element(period("All")).toHaveAttribute("aria-pressed", "true");
       });
 
+      it("is there while a counterparty's filtered by text, which it clears", async () => {
+        await onOverview();
+        await showAllTime();
+        await userEvent.click(tab("Transactions"));
+        await expect.element(inTable("Salary")).toBeVisible();
+        await userEvent.click(headerButton("Counterparty"));
+        const field = page.getByRole("searchbox", { name: "Filter counterparties" });
+
+        await userEvent.fill(field, "corner");
+
+        await expect.poll(counterparties).toEqual(["Corner Market"]);
+        // Done with the menu: Escape would clear the field first, as it does a search field.
+        await userEvent.keyboard("{Enter}");
+        await userEvent.click(reset());
+        await expect.poll(counterparties).toHaveLength(5);
+        await userEvent.click(headerButton("Counterparty"));
+        await expect.element(field).toHaveValue("");
+      });
+
       it("isn't there while nothing's filtered", async () => {
         await onOverview();
         await showAllTime();

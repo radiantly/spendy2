@@ -3,6 +3,7 @@ import type { ListedTransaction } from "../../db/queries/transactions.ts";
 import type { Rates } from "../../lib/rates/rates.ts";
 import { fill } from "../../lib/rates/reader.ts";
 import { chunkOf } from "../../test/rates.ts";
+import { EMPTY_SEARCH, type SearchQuery } from "./search.ts";
 import {
   DEFAULT_VIEW,
   anyFiltered,
@@ -745,6 +746,48 @@ describe("the rows a view shows", () => {
       ).toEqual([checking.id]);
     });
 
+    describe("by counterparty and remarks", () => {
+      const corner = row({ counterparty: "Corner Market", remarks: "Weekly shop" });
+      const fresh = row({ counterparty: "Fresh Fields", remarks: null });
+      const plaza = row({ counterparty: "Market Plaza", remarks: "Gift" });
+      const rows = [corner, fresh, plaza];
+      // Oldest first, as they're listed here.
+      const kept = (changes: Partial<TransactionsView>) =>
+        shown(rows, { ...OLDEST_FIRST, ...changes });
+      const text = (text: string, options: Partial<SearchQuery> = {}) => ({
+        ...EMPTY_SEARCH,
+        ...options,
+        text,
+      });
+
+      it("shows the transactions whose counterparty has the text", () => {
+        expect(kept({ counterpartyFilter: text("market") })).toEqual([corner.id, plaza.id]);
+        expect(kept({ counterpartyFilter: text("^market", { regex: true }) })).toEqual([plaza.id]);
+        expect(kept({ counterpartyFilter: text("market", { matchCase: true }) })).toEqual([]);
+      });
+
+      it("matches remarks as they show, empty where there are none", () => {
+        expect(kept({ remarksFilter: text("shop") })).toEqual([corner.id]);
+        expect(kept({ remarksFilter: text("^$", { regex: true }) })).toEqual([fresh.id]);
+      });
+
+      it("shows only what both let through", () => {
+        expect(kept({ counterpartyFilter: text("market"), remarksFilter: text("gift") })).toEqual([
+          plaza.id,
+        ]);
+      });
+
+      it("shows every transaction while a regular expression can't be one", () => {
+        expect(kept({ counterpartyFilter: text("market(", { regex: true }) })).toEqual(ids(rows));
+      });
+
+      it("keeps the numbers of the transactions it hides", () => {
+        expect(numbers(rows, { ...OLDEST_FIRST, counterpartyFilter: text("market") })).toEqual([
+          1, 3,
+        ]);
+      });
+    });
+
     it("shows only what every filter lets through", () => {
       const kept = row({ account_name: "Card", amount: -1 });
       const wrongAccount = row({ account_name: "Savings", amount: -1 });
@@ -958,7 +1001,12 @@ describe("spendingView", () => {
   const categories = ["Food", "Groceries", "Rent"];
 
   it("shows money out in the categories, largest first, only in the currency, by account", () => {
-    const view = spendingView(new Set(["Food", "Groceries"]), { kind: "last-month" }, "USD", categories);
+    const view = spendingView(
+      new Set(["Food", "Groceries"]),
+      { kind: "last-month" },
+      "USD",
+      categories,
+    );
 
     expect(view).toEqual({
       ...DEFAULT_VIEW,
@@ -995,9 +1043,9 @@ describe("anyFiltered", () => {
   it("isn't by a period that takes in the latest transaction", () => {
     expect(filtered({ dates: { kind: "this-month" } })).toBe(false);
     expect(filtered({ dates: { kind: "last-3-months" } })).toBe(false);
-    expect(
-      filtered({ dates: { kind: "custom", from: "2026-10-04", to: "2026-10-04" } }),
-    ).toBe(false);
+    expect(filtered({ dates: { kind: "custom", from: "2026-10-04", to: "2026-10-04" } })).toBe(
+      false,
+    );
   });
 
   it("is by a period that leaves out the latest transaction", () => {
@@ -1024,6 +1072,14 @@ describe("anyFiltered", () => {
   it("is by money in or out, or a currency hidden", () => {
     expect(filtered({ flow: "out" })).toBe(true);
     expect(filtered({ currencies: { kind: "shown", codes: new Set(["USD"]) } })).toBe(true);
+  });
+
+  it("is by a counterparty or remarks to have, but not by one that can't be looked for", () => {
+    const query = (text: string, regex = false) => ({ ...EMPTY_SEARCH, text, regex });
+
+    expect(filtered({ counterpartyFilter: query("shop") })).toBe(true);
+    expect(filtered({ remarksFilter: query("^gift", true) })).toBe(true);
+    expect(filtered({ remarksFilter: query("gift(", true) })).toBe(false);
   });
 
   it("isn't by values it hides that aren't listed", () => {
@@ -1059,6 +1115,8 @@ describe("withFiltersReset", () => {
       currencyByAccount: true,
       showDuplicates: true,
       showTransfers: true,
+      counterpartyFilter: { text: "Shop", regex: false, matchCase: true },
+      remarksFilter: { text: "^gift", regex: true, matchCase: false },
     };
 
     expect(withFiltersReset(view)).toEqual({
