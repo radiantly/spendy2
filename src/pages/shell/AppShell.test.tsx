@@ -2475,14 +2475,15 @@ describe("loading the transactions", () => {
     expect(getComputedStyle(document.documentElement).scrollbarGutter).toBe("stable");
   });
 
-  it("only says the database is opening on the overview", async () => {
+  it("shows the overview's own skeleton while the database opens, not the transactions' table", async () => {
     await downloadsWhenAsked(await storedDatabase(TWO_TRANSACTIONS));
 
     await renderApp("/");
 
     await expect.element(loaderStatus()).toHaveTextContent("Opening your database…");
     expect(page.getByRole("heading", { name: "Transactions" }).query()).toBeNull();
-    expect(loaderTable()).toBeFalsy();
+    // Its seven cards, after the status, where the transactions' table would be.
+    expect(loaderTable()!.querySelectorAll('[class*="rounded-[28px]"]')).toHaveLength(7);
   });
 });
 

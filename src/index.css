@@ -37,6 +37,36 @@
   --color-strength-2: #f2c14e;
   --color-strength-3: #52c48f;
   --color-strength-4: var(--color-lime);
+
+  /* The overview's skeleton (OverviewSkeleton.tsx): a highlight racing across
+     the window, over its placeholders, and the crossfade to the cards once
+     they're read. */
+  --animate-shimmer: shimmer 2s ease-in-out infinite;
+  --animate-fade-in: fade-in 250ms ease-out both;
+  --animate-fade-out: fade-out 250ms ease-out both;
+
+  /* A placeholder's copy of the band (`--band` wide), across the skeleton's
+     width (`--sweep-width`), from as far left of the placeholder as it is
+     from the skeleton's left edge (`--bone-left`): see Bone in
+     OverviewSkeleton.tsx. */
+  @keyframes shimmer {
+    from {
+      transform: translateX(calc(-1 * var(--bone-left, 0px) - var(--band)));
+    }
+    to {
+      transform: translateX(calc(var(--sweep-width, 100vw) - var(--bone-left, 0px)));
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes fade-out {
+    to {
+      opacity: 0;
+    }
+  }
 }
 
 /* Breakpoints useBreakpoint reads at runtime. Static, as Tailwind otherwise

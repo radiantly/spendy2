@@ -5,6 +5,9 @@ import { drawnLineClass } from "./Card.tsx";
 import type { Overview } from "./loadOverview.ts";
 import { percent } from "./shape.ts";
 
+/** The card's shape and colours (its skeleton's too, see OverviewSkeleton). */
+export const CASH_FLOW_CARD_CLASS = "flex flex-col gap-4.5 rounded-[28px] bg-violet p-6 text-white";
+
 /**
  * Money in against money out over the period. Each links to the
  * transactions behind it: `onShowFlow` is told which, as the link's followed.
@@ -24,10 +27,7 @@ function CashFlowCard({
   const net = income - spent;
 
   return (
-    <section
-      aria-label="Cash flow"
-      className={`flex flex-col gap-4.5 rounded-[28px] bg-violet p-6 text-white ${className}`}
-    >
+    <section aria-label="Cash flow" className={`${CASH_FLOW_CARD_CLASS} ${className}`}>
       <dl className="grid grid-cols-2 gap-3">
         {(
           [

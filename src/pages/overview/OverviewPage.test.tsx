@@ -11,7 +11,7 @@ import { pageWidth, rect } from "../../test/renderAuthPage.tsx";
 import { itFailsInFirefox } from "../../test/browsers.ts";
 import { SOURCE_HASH_SQL, transactionId } from "../../test/fixtures.ts";
 import { holdNext } from "../../test/holdNext.ts";
-import { preferDark } from "../../test/media.ts";
+import { preferDark, preferReducedMotion } from "../../test/media.ts";
 import { chunkOf, serveRates } from "../../test/rates.ts";
 import { loggedIn, savedElsewhere, storedDatabase } from "../../test/storedDatabase.ts";
 
@@ -1253,5 +1253,141 @@ describe("OverviewPage", () => {
     await savedElsewhere("DELETE FROM transactions WHERE category = 'Rent'");
 
     await expect.element(region("Spent")).toMatchTextContent("$97");
+  });
+});
+
+describe("the overview's skeleton", () => {
+  /** What the skeleton says it waits for: screen readers hear it in place of its cards. */
+  const status = () =>
+    page.getByRole("status").filter({ hasText: /^(Opening your database|Loading overview)…$/ });
+  /** The skeleton's page of cards, after its status. */
+  const skeleton = () => status().element().nextElementSibling as HTMLElement;
+  /** The skeleton's lime card (Spent's) and violet card (Cash flow's). */
+  const skeletonCard = (color: "lime" | "violet") =>
+    [...skeleton().querySelectorAll<HTMLElement>("div")].find(
+      (card) => getComputedStyle(card).backgroundColor === backgroundOf(`var(--color-${color})`),
+    )!;
+  /** A placeholder in the skeleton, with its shimmer. */
+  const placeholder = () => skeleton().querySelector<HTMLElement>("span")!;
+  /** Holds the overview's read until it's released. */
+  const holdOverview = () =>
+    holdNext(
+      "query",
+      (_sql, bind) => (bind as { $display?: string } | undefined)?.$display !== undefined,
+    );
+
+  it("shows the cards in their colours, with nothing in them yet, while the database opens", async () => {
+    await loggedIn(await storedDatabase(DATA));
+    vi.mocked(downloadDatabase).mockReturnValue(new Promise(() => {}));
+    await renderApp("/");
+
+    await expect.element(status()).toHaveTextContent("Opening your database…");
+    expect(skeleton().getAttribute("aria-hidden")).toBe("true");
+    expect(skeletonCard("lime")).toBeDefined();
+    expect(skeletonCard("violet")).toBeDefined();
+    expect(skeleton().textContent).toBe("");
+  });
+
+  it("shows while the overview's read, a highlight racing across each placeholder", async () => {
+    const load = holdOverview();
+    await loggedIn(await storedDatabase(DATA));
+    await renderApp("/");
+
+    await expect.element(status()).toHaveTextContent("Loading overview…");
+    expect(getComputedStyle(placeholder(), "::after").animationName).toBe("shimmer");
+    await load.release();
+    await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
+  /** Where the band is across the skeleton, as `bone`'s copy of it has it (see OverviewSkeleton's Bone). */
+  const bandAt = (bone: HTMLElement) =>
+    new DOMMatrix(getComputedStyle(bone, "::after").transform).m41 +
+    parseFloat(bone.style.getPropertyValue("--bone-left"));
+  /** Its placeholders, apart from its status. */
+  const bones = () => [...skeleton().querySelectorAll<HTMLElement>("span")];
+
+  it("races one band across the whole skeleton, each placeholder showing its slice", async () => {
+    const load = holdOverview();
+    await loggedIn(await storedDatabase(DATA));
+    await renderApp("/");
+    await expect.element(status()).toHaveTextContent("Loading overview…");
+
+    // At one moment, every placeholder's copy is where the others' are.
+    const at = bones().map(bandAt);
+    expect(new Set(at.map(Math.round)).size).toBe(1);
+    // Placeholders further across are further along their own way.
+    const lefts = bones().map((bone) => parseFloat(bone.style.getPropertyValue("--bone-left")));
+    expect(Math.max(...lefts)).toBeGreaterThan(500);
+    await load.release();
+  });
+
+  it("follows its placeholders as the width changes the layout", async () => {
+    const load = holdOverview();
+    await loggedIn(await storedDatabase(DATA));
+    await renderApp("/");
+    await expect.element(status()).toHaveTextContent("Loading overview…");
+    const violet = () => skeletonCard("violet").querySelector<HTMLElement>("span")!;
+    const left = () => parseFloat(violet().style.getPropertyValue("--bone-left"));
+    const before = left();
+
+    // One column: the violet card goes under the lime one, at its left.
+    await page.viewport(600, 1000);
+
+    await expect.poll(left).not.toBe(before);
+    const skeletonLeft = skeleton().getBoundingClientRect().left;
+    expect(left()).toBeCloseTo(violet().getBoundingClientRect().left - skeletonLeft, 0);
+    await load.release();
+  });
+
+  it("has its cards where the overview's come in", async () => {
+    const load = holdOverview();
+    await loggedIn(await storedDatabase(DATA));
+    await renderApp("/");
+    await expect.element(status()).toHaveTextContent("Loading overview…");
+    const lime = skeletonCard("lime").getBoundingClientRect();
+    const violet = skeletonCard("violet").getBoundingClientRect();
+
+    await load.release();
+
+    await expect.element(region("Spent")).toBeVisible();
+    const spent = region("Spent").element().getBoundingClientRect();
+    expect([spent.left, spent.top, spent.width]).toEqual([lime.left, lime.top, lime.width]);
+    // Not by its text: the transactions page, rendered hidden, can have a "Money in" too.
+    const flow = document.querySelector("section.bg-violet")!.getBoundingClientRect();
+    expect([flow.left, flow.top, flow.width]).toEqual([violet.left, violet.top, violet.width]);
+  });
+
+  it("fades out as the overview fades in over it, then is gone", async () => {
+    const load = holdOverview();
+    await loggedIn(await storedDatabase(DATA));
+    await renderApp("/");
+    await expect.element(status()).toBeInTheDocument();
+
+    await load.release();
+
+    await expect.element(region("Spent")).toBeVisible();
+    const content = region("Spent").element().closest(".animate-fade-in")!;
+    expect(getComputedStyle(content).animationName).toBe("fade-in");
+    // Over the overview until it's faded, and not heard meanwhile.
+    expect(status().query()).toBeNull();
+    expect(document.querySelector(".animate-fade-out")).not.toBeNull();
+    await expect.poll(() => document.querySelector(".animate-fade-out")).toBeNull();
+  });
+
+  it("is still, and goes at once, under reduced motion", async () => {
+    await preferReducedMotion();
+    const load = holdOverview();
+    await loggedIn(await storedDatabase(DATA));
+    await renderApp("/");
+    await expect.element(status()).toBeInTheDocument();
+    expect(getComputedStyle(placeholder(), "::after").display).toBe("none");
+
+    await load.release();
+
+    await expect.element(region("Spent")).toBeVisible();
+    const fading = document.querySelector(".animate-fade-out");
+    expect(fading === null || getComputedStyle(fading).display === "none").toBe(true);
+    const content = region("Spent").element().closest(".animate-fade-in")!;
+    expect(getComputedStyle(content).animationName).toBe("none");
   });
 });

@@ -17,14 +17,15 @@ type CardProps = {
   children: ReactNode;
 };
 
+/** A card on the page's surface colour, as `Card` is (and its skeleton, see OverviewSkeleton). */
+export const CARD_CLASS =
+  "flex min-w-0 flex-col gap-5 rounded-[28px] border border-line bg-surface p-6 lg:p-7";
+
 /** A titled section of the overview on the page's surface colour. */
 export function Card({ title, aside, className = "", children }: CardProps) {
   const titleId = useId();
   return (
-    <section
-      aria-labelledby={titleId}
-      className={`flex min-w-0 flex-col gap-5 rounded-[28px] border border-line bg-surface p-6 lg:p-7 ${className}`}
-    >
+    <section aria-labelledby={titleId} className={`${CARD_CLASS} ${className}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 id={titleId} className="font-display text-2xl font-bold tracking-tight">
           {title}

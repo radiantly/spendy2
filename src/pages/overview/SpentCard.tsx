@@ -6,6 +6,10 @@ import CurrencyPicker from "./CurrencyPicker.tsx";
 import type { Overview } from "./loadOverview.ts";
 import { percent } from "./shape.ts";
 
+/** The card's shape and colours (its skeleton's too, see OverviewSkeleton). */
+export const SPENT_CARD_CLASS =
+  "flex min-w-0 flex-col gap-5 rounded-[28px] bg-lime p-6 text-ink-on-lime lg:p-7";
+
 /** How many of the biggest categories the card names. */
 const TOP_CATEGORIES = 3;
 
@@ -29,10 +33,7 @@ function SpentCard({ overview, pickedCurrency, onCurrencyChange, className = "" 
   const top = categories.filter(({ name }) => name !== null).slice(0, TOP_CATEGORIES);
 
   return (
-    <section
-      aria-label="Spent"
-      className={`flex min-w-0 flex-col gap-5 rounded-[28px] bg-lime p-6 text-ink-on-lime lg:p-7 ${className}`}
-    >
+    <section aria-label="Spent" className={`${SPENT_CARD_CLASS} ${className}`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-2.5">
           <Eyebrow>Spent · {period.name}</Eyebrow>
