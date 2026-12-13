@@ -28,8 +28,12 @@ function Header({ username, onSettings, onLogOut, actions }: HeaderProps) {
   return (
     // On phones, the sides share the room the tabs leave equally, so the
     // tabs sit in the middle, close enough for the avatar's ring at 360px.
-    // From 640px, they follow the logo.
-    <header className="flex flex-wrap items-center gap-x-2 gap-y-3 px-4 py-4 sm:gap-x-6 lg:px-8">
+    // The gap is small so the sides keep room to spare there: text renders
+    // a few pixels wider on Linux and Android, and a side squeezed below
+    // its content would push the tabs off the middle. Where there's room,
+    // the gap changes nothing; the sides take it up. From 640px, the tabs
+    // follow the logo.
+    <header className="flex flex-wrap items-center gap-x-1 gap-y-3 px-4 py-4 sm:gap-x-6 lg:px-8">
       <div className="flex flex-1 sm:flex-none">
         <Logo compact />
       </div>
