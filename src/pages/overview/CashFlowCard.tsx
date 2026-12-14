@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import type { Flow } from "../transactions/view.ts";
 import { drawnLineClass } from "./Card.tsx";
@@ -22,6 +23,7 @@ function CashFlowCard({
   className?: string;
 }) {
   const { currency, summary } = overview;
+  const locales = useCurrencyLocales();
   const { income, spent } = summary;
   const share = percent(spent, income);
   const net = income - spent;
@@ -35,7 +37,7 @@ function CashFlowCard({
             ["Money out", spent, "out"],
           ] as const
         ).map(([label, amount, flow]) => {
-          const shown = formatMoney(amount, currency, { whole: true });
+          const shown = formatMoney(amount, currency, locales, { whole: true });
           return (
             <div key={label} className="flex flex-col gap-1">
               <dt className="text-sm text-white/85">{label}</dt>
@@ -62,7 +64,7 @@ function CashFlowCard({
       </div>
       <p className="text-sm leading-relaxed text-white/90">
         {income > 0 ? `You spent ${share}% of what came in. ` : "Nothing came in. "}
-        <strong>{formatMoney(net, currency, { whole: true, sign: "both" })}</strong> net.
+        <strong>{formatMoney(net, currency, locales, { whole: true, sign: "both" })}</strong> net.
       </p>
     </section>
   );

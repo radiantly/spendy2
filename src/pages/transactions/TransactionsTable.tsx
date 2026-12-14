@@ -21,6 +21,7 @@ import {
   type TransactionPatch,
   type TransactionRow,
 } from "../../db/queries/transactions.ts";
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import type { HistoryDirection } from "../../lib/historyKey.ts";
 import type { TableActions } from "./ActionBar.tsx";
 import { columns, features, type CellEditor, type TotalContext } from "./columns.ts";
@@ -67,6 +68,7 @@ import { isMarked, type MarkKind } from "./marks.ts";
 import { partFor } from "./prefix.ts";
 import {
   EMPTY_SEARCH,
+  cellPattern,
   matchesIn,
   matchFinder,
   matchNumber,
@@ -357,7 +359,10 @@ function TransactionsTable({
   // component out keeps the rest of the app compiled.
   "use no memo";
 
-  const context = { categories, accounts, currencies };
+  // The locales amounts are written in, as the cells show them and their
+  // text is searched and copied (see `CurrencyLocales`).
+  const locales = useCurrencyLocales();
+  const context = { categories, accounts, currencies, locales };
 
   // Only its columns and headers are read: the rows are drawn straight from
   // `rows`, as building its row model for every transaction took about as
@@ -372,7 +377,7 @@ function TransactionsTable({
     return (id: string) =>
       (numbers ??= new Map(rows.map((row, index) => [row.id, rowNumbers[index]!]))).get(id);
   }, [rows, rowNumbers]);
-  const noteContext = { rowNumberOf, displayAmountOf };
+  const noteContext = { rowNumberOf, displayAmountOf, locales };
   // Where each row is, by id: worked out once one's looked for away from
   // where it was last found, and again only for other rows.
   const indexOf = useMemo(() => {
@@ -436,7 +441,7 @@ function TransactionsTable({
   // `selectionTotal`). Found once for the cells selected, though the table
   // renders again as the page scrolls: a whole column can be selected.
   const [findTotalOnce] = useState(totalFinder);
-  const total = selection && findTotalOnce(selection, rows, amountTotalOf);
+  const total = selection && findTotalOnce(selection, rows, { amountTotalOf, locales });
 
   // The edit closes, unsaved, if its row goes (deleted elsewhere).
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -472,7 +477,7 @@ function TransactionsTable({
   // Found once for the rows and pattern, though both rendering and changing
   // the search ask.
   const [findMatchesOnce] = useState(matchFinder);
-  const found = pattern && findMatchesOnce(rows, pattern);
+  const found = pattern && findMatchesOnce(rows, pattern, locales);
   const [started, setPicking] = useState<Picking | null>(null);
   // Rows deleted elsewhere drop out of what's being marked, here and from
   // now on; with none left, picking ends, as cancelling would. (Rows the
@@ -676,7 +681,7 @@ function TransactionsTable({
     // accept can still be left as it is. Nor is it stored: the cell may have
     // changed elsewhere since.
     if (
-      text === editor.editText(started) &&
+      text === editor.editText(started, locales) &&
       (prefix === undefined || prefix === editor.prefix?.editText(started))
     )
       return { ok: true };
@@ -851,7 +856,7 @@ function TransactionsTable({
     setSearch({ query, searched });
     if (!searched?.ok) return;
     const cell = nextMatch(
-      findMatchesOnce(rows, searched.value),
+      findMatchesOnce(rows, searched.value, locales),
       selection?.active ?? null,
       "next",
       true,
@@ -944,7 +949,7 @@ function TransactionsTable({
       const row = rows[index]!;
       const texts: string[] = [];
       for (let column = left; column <= right; column++)
-        texts.push(copyText(columns[column]!.meta!, row));
+        texts.push(copyText(columns[column]!.meta!, row, locales));
       cells.push(texts);
     }
     event.clipboardData.setData("text/plain", tabSeparated(cells));
@@ -1013,7 +1018,7 @@ function TransactionsTable({
       const meta = columns[cell.column]!.meta!;
       const editor = meta.editor;
       const row = rows[cell.row]!;
-      if (!editor || text === copyText(meta, row)) continue;
+      if (!editor || text === copyText(meta, row, locales)) continue;
       const { prefix, text: typed } = editor.prefix ? splitPrefix(text) : { text };
       const result = editor.parse(typed, row, { ...context, create: false, prefix });
       if (!result.ok) {
@@ -1184,7 +1189,9 @@ function TransactionsTable({
       // Enter ends the edit again, going on to the cell below (see CellInput).
       event.preventDefault();
       reveal(active);
-      startEditing(active, { start: caretIn("text", editor.editText(rows[active.row]!).length) });
+      startEditing(active, {
+        start: caretIn("text", editor.editText(rows[active.row]!, locales).length),
+      });
     } else if (event.key === "Enter") {
       // A cell that can't be edited: Enter goes on as it does from an edit.
       event.preventDefault();
@@ -1533,14 +1540,18 @@ function TransactionsTable({
                   const position = { row: item.index, column };
                   const selected = shown.some((area) => contains(area, position));
                   const edited = editingAt && samePosition(editingAt, position) ? editing : null;
-                  const editText = editor?.editText(row);
-                  const display = meta.display(row);
+                  const editText = editor?.editText(row, locales);
+                  const display = meta.display(row, locales);
                   return (
                     <EditableCell
                       key={leafColumn.id}
                       id={cellId(position)}
                       display={display}
-                      highlights={pattern ? matchesIn(pattern, display) : undefined}
+                      highlights={
+                        pattern
+                          ? matchesIn(cellPattern(pattern, meta, row, locales), display)
+                          : undefined
+                      }
                       note={meta.note?.(row, noteContext)}
                       align={meta.align}
                       tabular={meta.tabular}
@@ -1558,11 +1569,16 @@ function TransactionsTable({
                       editing={
                         edited && editor
                           ? {
-                              text: edited.text ?? editor.editText(edited.row),
+                              text: edited.text ?? editor.editText(edited.row, locales),
                               label: String(leafColumn.columnDef.header),
                               prefix: editor.prefix && {
                                 text: edited.prefix ?? editor.prefix.editText(edited.row),
                                 label: editor.prefix.label,
+                                textFor: editor.prefix.editText(edited.row),
+                                rewrite:
+                                  editor.prefix.rewrite &&
+                                  ((text, from, to) =>
+                                    editor.prefix!.rewrite!(text, from, to, edited.row, context)),
                               },
                               start: edited.start,
                               typed: edited.text !== undefined || edited.prefix !== undefined,
@@ -1681,46 +1697,39 @@ type SelectionTotal = { text: string; column: number; under: number };
 function selectionTotal(
   selection: GridSelection,
   rows: readonly TransactionRow[],
-  amountTotalOf: TotalContext["amountTotalOf"],
+  context: TotalContext,
 ): SelectionTotal | null {
   const cells = columnCells(selection);
   if (cells === null || cells.rows.length < 2) return null;
   const text = columns[cells.column]!.meta!.total?.(
     cells.rows.map((row) => rows[row]!),
     rows[selection.active.row]!,
-    { amountTotalOf },
+    context,
   );
   return text == null ? null : { text, column: cells.column, under: cells.rows.at(-1)! };
 }
 
 /**
  * `selectionTotal`, but only worked out again for another selection, other
- * rows or another way to total them: what it came to last is kept.
+ * rows, another way to total them or other locales to write it in: what it
+ * came to last is kept.
  */
 function totalFinder() {
   let last: {
     selection: GridSelection;
     rows: readonly TransactionRow[];
-    amountTotalOf: TotalContext["amountTotalOf"];
+    context: TotalContext;
     total: SelectionTotal | null;
   } | null = null;
-  return (
-    selection: GridSelection,
-    rows: readonly TransactionRow[],
-    amountTotalOf: TotalContext["amountTotalOf"],
-  ) => {
+  return (selection: GridSelection, rows: readonly TransactionRow[], context: TotalContext) => {
     if (
       last === null ||
       !sameSelection(last.selection, selection) ||
       last.rows !== rows ||
-      last.amountTotalOf !== amountTotalOf
+      last.context.amountTotalOf !== context.amountTotalOf ||
+      last.context.locales !== context.locales
     )
-      last = {
-        selection,
-        rows,
-        amountTotalOf,
-        total: selectionTotal(selection, rows, amountTotalOf),
-      };
+      last = { selection, rows, context, total: selectionTotal(selection, rows, context) };
     return last.total;
   };
 }

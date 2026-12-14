@@ -5,7 +5,9 @@
  */
 
 import type { TransactionRow } from "../../db/queries/transactions.ts";
-import { columns } from "./columns.ts";
+import { groupSource } from "../../lib/localeNumbers.ts";
+import type { CurrencyLocales } from "../../lib/money.ts";
+import { columns, type TransactionColumnMeta } from "./columns.ts";
 import type { ParseResult } from "./fields.ts";
 import type { CellPosition } from "./grid.ts";
 
@@ -23,30 +25,72 @@ export type TextRange = { start: number; end: number };
 
 /**
  * A pattern that finds `text` as it is, but for digits typed together,
- * which it finds with a comma between any two of them too, as amounts show
- * their thousands: `1234` finds `1,234`.
+ * which it finds with a group separator (`group`, a pattern's source)
+ * between any two of them too, as amounts show their thousands: `1234`
+ * finds `1,234`.
  */
-function literalSource(text: string) {
+function literalSource(text: string, group: string) {
   // Splitting by a group keeps the runs of digits, at the odd indices.
   return text
     .split(/(\d+)/)
-    .map((part, index) => (index % 2 === 0 ? RegExp.escape(part) : [...part].join(",?")))
+    .map((part, index) => (index % 2 === 0 ? RegExp.escape(part) : [...part].join(`(?:${group})?`)))
     .join("");
 }
 
 /**
- * The pattern `query` searches with, or why its regular expression can't be
- * one. Null while there's nothing to search for. The pattern is global, to
- * find every match, and in Unicode mode, so a match never splits a character.
+ * What a search searches with: global patterns, to find every match, in
+ * Unicode mode, so a match never splits a character.
  */
-export function searchPattern(query: SearchQuery): ParseResult<RegExp> | null {
+export type SearchPattern = {
+  /** For a cell's text: digits typed together are found with commas between. */
+  text: RegExp;
+  /**
+   * For an amount written in `locale` (see the columns' `writtenIn`):
+   * digits typed together are found with its group separators between,
+   * `1234` finding `1.234` in de-DE. A regular expression is as it is.
+   */
+  inLocale: (locale: string | undefined) => RegExp;
+};
+
+/**
+ * The patterns `query` searches with, or why its regular expression can't
+ * be one. Null while there's nothing to search for.
+ */
+export function searchPattern(query: SearchQuery): ParseResult<SearchPattern> | null {
   if (query.text === "") return null;
+  const flags = query.matchCase ? "gu" : "giu";
+  let text: RegExp;
   try {
-    const source = query.regex ? query.text : literalSource(query.text);
-    return { ok: true, value: new RegExp(source, query.matchCase ? "gu" : "giu") };
+    text = new RegExp(query.regex ? query.text : literalSource(query.text, ","), flags);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+  if (query.regex) return { ok: true, value: { text, inLocale: () => text } };
+  // Made once for each locale asked for: every amount cell asks.
+  const byLocale = new Map<string, RegExp>();
+  const inLocale = (locale: string | undefined) => {
+    const group = groupSource(locale);
+    let pattern = byLocale.get(group);
+    if (pattern === undefined) {
+      pattern = new RegExp(literalSource(query.text, group), flags);
+      byLocale.set(group, pattern);
+    }
+    return pattern;
+  };
+  return { ok: true, value: { text, inLocale } };
+}
+
+/**
+ * Which of `pattern`'s a cell is searched with: the one for its locale, for
+ * a cell written in one (an amount), or the one for text.
+ */
+export function cellPattern(
+  pattern: SearchPattern,
+  meta: TransactionColumnMeta,
+  row: TransactionRow,
+  locales: CurrencyLocales,
+) {
+  return meta.writtenIn ? pattern.inLocale(meta.writtenIn(row, locales)) : pattern.text;
 }
 
 /**
@@ -59,7 +103,8 @@ export function textMatcher(query: SearchQuery): ((text: string) => boolean) | n
   const pattern = searchPattern(query);
   if (pattern === null || !pattern.ok) return null;
   // Not global: a global pattern's test() carries on from its last match.
-  const once = new RegExp(pattern.value.source, pattern.value.flags.replace("g", ""));
+  const { source, flags } = pattern.value.text;
+  const once = new RegExp(source, flags.replace("g", ""));
   return (text) => once.test(text);
 }
 
@@ -90,16 +135,22 @@ function hasMatch(pattern: RegExp, text: string) {
 }
 
 /**
- * Each row's cells' text, as they show it, by the row: worked out once for
- * each, as an edit makes another row of the one it changes.
+ * Each row's cells' text, as they show it, by the locales its amounts are
+ * written in and the row: worked out once for each, as an edit makes
+ * another row of the one it changes.
  */
-const shownTexts = new WeakMap<TransactionRow, readonly string[]>();
+const shownTexts = new WeakMap<CurrencyLocales, WeakMap<TransactionRow, readonly string[]>>();
 
-function shownTextsOf(row: TransactionRow) {
-  let texts = shownTexts.get(row);
+function shownTextsOf(row: TransactionRow, locales: CurrencyLocales) {
+  let byRow = shownTexts.get(locales);
+  if (byRow === undefined) {
+    byRow = new WeakMap();
+    shownTexts.set(locales, byRow);
+  }
+  let texts = byRow.get(row);
   if (texts === undefined) {
-    texts = columns.map((column) => column.meta!.display(row));
-    shownTexts.set(row, texts);
+    texts = columns.map((column) => column.meta!.display(row, locales));
+    byRow.set(row, texts);
   }
   return texts;
 }
@@ -115,27 +166,37 @@ const cellAt = (index: number): CellPosition => ({
 /**
  * The cells `pattern` finds something in, among the cells of `rows`, in
  * the order they're searched (see `indexOf`). The notes after their text
- * aren't searched.
+ * aren't searched. Amounts are searched as they're written in `locales`.
  */
-export function findMatches(rows: readonly TransactionRow[], pattern: RegExp): number[] {
+export function findMatches(
+  rows: readonly TransactionRow[],
+  pattern: SearchPattern,
+  locales: CurrencyLocales,
+): number[] {
   const found: number[] = [];
   rows.forEach((row, index) => {
-    shownTextsOf(row).forEach((text, column) => {
-      if (hasMatch(pattern, text)) found.push(indexOf({ row: index, column }));
+    shownTextsOf(row, locales).forEach((text, column) => {
+      const cell = cellPattern(pattern, columns[column]!.meta!, row, locales);
+      if (hasMatch(cell, text)) found.push(indexOf({ row: index, column }));
     });
   });
   return found;
 }
 
 /**
- * `findMatches`, but only worked out again for other rows or another
- * pattern: what was found last is kept.
+ * `findMatches`, but only worked out again for other rows, another pattern
+ * or other locales: what was found last is kept.
  */
 export function matchFinder() {
-  let last: { rows: readonly TransactionRow[]; pattern: RegExp; found: number[] } | null = null;
-  return (rows: readonly TransactionRow[], pattern: RegExp) => {
-    if (last?.rows !== rows || last.pattern !== pattern)
-      last = { rows, pattern, found: findMatches(rows, pattern) };
+  let last: {
+    rows: readonly TransactionRow[];
+    pattern: SearchPattern;
+    locales: CurrencyLocales;
+    found: number[];
+  } | null = null;
+  return (rows: readonly TransactionRow[], pattern: SearchPattern, locales: CurrencyLocales) => {
+    if (last?.rows !== rows || last.pattern !== pattern || last.locales !== locales)
+      last = { rows, pattern, locales, found: findMatches(rows, pattern, locales) };
     return last.found;
   };
 }

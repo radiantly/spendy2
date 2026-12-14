@@ -5,7 +5,12 @@ import type {
   TransactionPatch,
   TransactionRow,
 } from "../../db/queries/transactions.ts";
-import { formatMoney, roundsToZero } from "../../lib/money.ts";
+import {
+  currencyLocale,
+  formatMoney,
+  roundsToZero,
+  type CurrencyLocales,
+} from "../../lib/money.ts";
 import {
   amountEditText,
   mapResult,
@@ -16,6 +21,7 @@ import {
   parseCurrency,
   parseNaiveDate,
   parseRemarks,
+  rewriteAmount,
   type ParseResult,
 } from "./fields.ts";
 import { amountTotalLabel, type AmountTotal } from "./amountTotal.ts";
@@ -26,14 +32,31 @@ import type { MenuColumn } from "./view.ts";
 
 export type CellEditor = {
   field: EditableTransactionField;
-  /** The text the input starts with. */
-  editText: (row: TransactionRow) => string;
+  /** The text the input starts with, amounts written in `locales` (see `CurrencyLocales`). */
+  editText: (row: TransactionRow, locales: CurrencyLocales) => string;
   /**
    * Gives the edit a prefix before the text, in an input of its own, like
    * the currency in `USD 10.00` (see prefix.ts): the prefix an edit starts
    * with, and the input's label.
    */
-  prefix?: { editText: (row: TransactionRow) => string; label: string };
+  prefix?: {
+    editText: (row: TransactionRow) => string;
+    label: string;
+    /**
+     * The text, written for prefix `from`, as written for prefix `to`,
+     * while `row`'s cell is edited: an amount in the locale of the currency
+     * it's now in. Null while `to` isn't a prefix to write it for (a
+     * currency's code half typed), so it stays written for `from`. Without
+     * it, the text stays as typed whatever the prefix.
+     */
+    rewrite?: (
+      text: string,
+      from: string,
+      to: string,
+      row: TransactionRow,
+      context: EditContext,
+    ) => string | null;
+  };
   /**
    * The columns to store for the text typed into `row`'s cell, or why it
    * can't be. `create` is set when the user picked the menu's create item.
@@ -53,18 +76,34 @@ export type EditContext = {
   categories: readonly string[];
   accounts: readonly string[];
   currencies: readonly Currency[];
+  /** The locales amounts are written in (see `CurrencyLocales`). */
+  locales: CurrencyLocales;
 };
+
+/**
+ * The code of the currency an amount cell's prefix names, as `parseAmountIn`
+ * reads it: the row's own when it's empty. Null if it names none.
+ */
+function currencyCodeIn(prefix: string, row: TransactionRow, currencies: readonly Currency[]) {
+  if (prefix.trim() === "") return row.currency;
+  const parsed = parseCurrency(prefix, currencies);
+  return parsed.ok ? parsed.value.code : null;
+}
 
 /**
  * `row`'s amount as typed, in the currency whose code is `code`, or the
  * row's own if there's none (or it's empty). The row's own currency keeps
- * the decimals its amount is stored with.
+ * the decimals its amount is stored with. Read as written in that
+ * currency's locale: an edit rewrites the amount in it as its currency
+ * changes (see the amount column's `rewrite`), and a paste copied from
+ * another cell has it so.
  */
 function parseAmountIn(
   text: string,
   code: string | undefined,
   row: TransactionRow,
   currencies: readonly Currency[],
+  locales: CurrencyLocales,
 ): ParseResult<TransactionPatch> {
   let currency: Currency = { code: row.currency, stored_decimals: row.decimals };
   if (code !== undefined && code.trim() !== "") {
@@ -72,11 +111,14 @@ function parseAmountIn(
     if (!parsed.ok) return parsed;
     if (parsed.value.code !== row.currency) currency = parsed.value;
   }
-  return mapResult(parseAmount(text, currency.stored_decimals), (amount) => ({
-    currency: currency.code,
-    amount,
-    decimals: currency.stored_decimals,
-  }));
+  return mapResult(
+    parseAmount(text, currency.stored_decimals, currencyLocale(currency.code, locales)),
+    (amount) => ({
+      currency: currency.code,
+      amount,
+      decimals: currency.stored_decimals,
+    }),
+  );
 }
 
 /** What the notes are worked out from, besides the row. */
@@ -85,6 +127,8 @@ export type NoteContext = {
   rowNumberOf: (id: string) => number | undefined;
   /** The row's amount in the currency its account displays in (see `DisplayAmount`). */
   displayAmountOf: (row: TransactionRow) => DisplayAmount | null;
+  /** The locales amounts are written in (see `CurrencyLocales`). */
+  locales: CurrencyLocales;
 };
 
 /**
@@ -93,10 +137,10 @@ export type NoteContext = {
  * conversion stored, is about that much: `(≈ $15.63)`. Null when it has
  * neither, and when it needs none.
  */
-export function displayAmountNote(row: TransactionRow, { displayAmountOf }: NoteContext) {
+export function displayAmountNote(row: TransactionRow, { displayAmountOf, locales }: NoteContext) {
   const display = displayAmountOf(row);
   if (display === null || display.amount === null) return null;
-  const amount = formatMoney(display.amount, display.currency, { sign: "in" });
+  const amount = formatMoney(display.amount, display.currency, locales, { sign: "in" });
   return `(${display.estimated ? "≈ " : ""}${amount})`;
 }
 
@@ -114,6 +158,8 @@ export function remarksNote(row: TransactionRow, context: NoteContext) {
 export type TotalContext = {
   /** What rows' amounts come to, `active` being the active cell's row (see `amountTotals`). */
   amountTotalOf: (rows: readonly TransactionRow[], active: TransactionRow) => AmountTotal | null;
+  /** The locales amounts are written in (see `CurrencyLocales`). */
+  locales: CurrencyLocales;
 };
 
 export type TransactionColumnMeta = {
@@ -122,8 +168,14 @@ export type TransactionColumnMeta = {
   align?: "end";
   /** For numbers: tabular figures, so digits line up. */
   tabular?: boolean;
-  /** What the cell shows. */
-  display: (row: TransactionRow) => string;
+  /** What the cell shows, amounts written in `locales` (see `CurrencyLocales`). */
+  display: (row: TransactionRow, locales: CurrencyLocales) => string;
+  /**
+   * The locale the cell's number is written in (the reader's when
+   * undefined), for a column of amounts: a search finds digits typed
+   * together across its group separators (see search.ts).
+   */
+  writtenIn?: (row: TransactionRow, locales: CurrencyLocales) => string | undefined;
   /**
    * What the cell shows after that, greyed and only while it isn't edited:
    * what's worked out about the row, rather than typed in.
@@ -220,18 +272,39 @@ export const columns = helper.columns([
       tabular: true,
       headerMenu: "amount",
       // Zero shows as nothing, like any cleared cell: clearing an amount stores 0.
-      display: (row) =>
-        roundsToZero(row, row.currency) ? "" : formatMoney(row, row.currency, { sign: "in" }),
-      total: (rows, active, { amountTotalOf }) => {
+      writtenIn: (row, locales) => currencyLocale(row.currency, locales),
+      display: (row, locales) =>
+        roundsToZero(row, row.currency)
+          ? ""
+          : formatMoney(row, row.currency, locales, { sign: "in" }),
+      total: (rows, active, { amountTotalOf, locales }) => {
         const total = amountTotalOf(rows, active);
-        return total && amountTotalLabel(total);
+        return total && amountTotalLabel(total, locales);
       },
       editor: {
         field: "amount",
         // The number; the currency is the prefix.
-        editText: (row) => amountEditText(row),
-        prefix: { editText: (row) => row.currency, label: "Currency" },
-        parse: (text, row, { currencies, prefix }) => parseAmountIn(text, prefix, row, currencies),
+        editText: (row, locales) => amountEditText(row, currencyLocale(row.currency, locales)),
+        prefix: {
+          editText: (row) => row.currency,
+          label: "Currency",
+          // The number beside a code is always written in its currency's
+          // locale, so what's typed reads as it looks, whichever it's in.
+          rewrite: (text, from, to, row, { currencies, locales }) => {
+            const codeOf = (prefix: string) => currencyCodeIn(prefix, row, currencies);
+            const [fromCode, toCode] = [codeOf(from), codeOf(to)];
+            if (toCode === null) return null;
+            return fromCode === null
+              ? text
+              : rewriteAmount(
+                  text,
+                  currencyLocale(fromCode, locales),
+                  currencyLocale(toCode, locales),
+                );
+          },
+        },
+        parse: (text, row, { currencies, locales, prefix }) =>
+          parseAmountIn(text, prefix, row, currencies, locales),
       },
     },
   }),

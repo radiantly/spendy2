@@ -107,9 +107,9 @@ function Slashed({ slashed, children }: { slashed: boolean; children: ReactNode 
  */
 function countText({ number, total }: NonNullable<SearchActions["count"]>) {
   if (total === 0) return "No matches";
-  const counted = total.toLocaleString("en-US");
+  const counted = total.toLocaleString();
   if (number === null) return total === 1 ? "1 match" : `${counted} matches`;
-  return `${number.toLocaleString("en-US")} of ${counted}`;
+  return `${number.toLocaleString()} of ${counted}`;
 }
 
 /**

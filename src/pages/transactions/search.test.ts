@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TransactionRow } from "../../db/queries/transactions.ts";
+import { READER_LOCALES } from "../../lib/money.ts";
 import {
   EMPTY_SEARCH,
   findMatches,
@@ -46,14 +47,14 @@ function patternFor(text: string, options: SearchOptions = {}) {
 
 /** The cells a search for `text` finds something in, as rows and columns. */
 const foundIn = (rows: TransactionRow[], text: string, options: SearchOptions = {}) =>
-  findMatches(rows, patternFor(text, options)).map((index) => ({
+  findMatches(rows, patternFor(text, options), READER_LOCALES).map((index) => ({
     row: Math.floor(index / COLUMN_COUNT),
     column: index % COLUMN_COUNT,
   }));
 
 /** Where a search for `text` finds it in `cell`. */
 const found = (text: string, cell: string, options: SearchOptions = {}) =>
-  matchesIn(patternFor(text, options), cell);
+  matchesIn(patternFor(text, options).text, cell);
 
 const REGEX = { regex: true };
 
@@ -229,6 +230,41 @@ describe("findMatches", () => {
     expect(foundIn([row()], "123450")).toEqual([]);
   });
 
+  describe("in their currency's locale", () => {
+    const foundInLocale = (rows: TransactionRow[], text: string, locale: string) =>
+      findMatches(rows, patternFor(text), new Map([["USD", locale]])).map(
+        (index) => index % COLUMN_COUNT,
+      );
+    const lakhs = row({ amount: -123_456_750 });
+
+    it("searches amounts as they're written there", () => {
+      expect(foundInLocale([lakhs], "12,34,567", "en-IN")).toEqual([AMOUNT]);
+      expect(foundInLocale([lakhs], "1,234,567", "en-IN")).toEqual([]);
+      expect(foundInLocale([row()], "1.234,50", "de-DE")).toEqual([AMOUNT]);
+    });
+
+    it("finds digits typed together across lakh grouping", () => {
+      expect(foundInLocale([lakhs], "1234567", "en-IN")).toEqual([AMOUNT]);
+    });
+
+    it("doesn't take another locale's group separator for one", () => {
+      // A point between digits is en-US's decimal point, de-DE's group separator.
+      expect(foundInLocale([row({ amount: -125 })], "125", "en-US")).toEqual([]);
+      expect(foundInLocale([row({ amount: -125_000 })], "1250", "de-DE")).toEqual([AMOUNT]);
+    });
+
+    it("finds digits typed together across commas in other cells, whatever the locale", () => {
+      expect(foundInLocale([row({ remarks: "Ref 3,974" })], "3974", "de-DE")).toEqual([REMARKS]);
+    });
+
+    it.each(["de-DE", "fr-FR", "de-CH"])(
+      "finds digits typed together across %s's grouping",
+      (locale) => {
+        expect(foundInLocale([lakhs], "1234567", locale)).toEqual([AMOUNT]);
+      },
+    );
+  });
+
   it("searches dates", () => {
     expect(foundIn([row()], "10-09")).toEqual([{ row: 0, column: DATE }]);
   });
@@ -266,11 +302,12 @@ describe("matchFinder", () => {
     const rows = [row()];
     const pattern = patternFor("corner");
 
-    const first = find(rows, pattern);
+    const first = find(rows, pattern, READER_LOCALES);
 
-    expect(find(rows, pattern)).toBe(first);
-    expect(find([...rows], pattern)).not.toBe(first);
-    expect(find(rows, patternFor("corner"))).not.toBe(first);
+    expect(find(rows, pattern, READER_LOCALES)).toBe(first);
+    expect(find([...rows], pattern, READER_LOCALES)).not.toBe(first);
+    expect(find(rows, patternFor("corner"), READER_LOCALES)).not.toBe(first);
+    expect(find(rows, pattern, new Map([["USD", "de-DE"]]))).not.toBe(first);
   });
 });
 

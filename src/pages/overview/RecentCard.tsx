@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { RecentTransaction } from "../../db/queries/overview.ts";
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import { Card, cardLinkClass } from "./Card.tsx";
 import type { Overview } from "./loadOverview.ts";
@@ -9,6 +10,7 @@ import { formatDay } from "../../lib/period.ts";
 /** The period's latest transactions. */
 function RecentCard({ overview, className = "" }: { overview: Overview; className?: string }) {
   const { recent, categories, topCategoryOf, period, currency } = overview;
+  const locales = useCurrencyLocales();
   const colors = categoryColors(categories);
   // Dates only need their year when the period spans more than one.
   const withYear = period.from.slice(0, 4) !== period.to.slice(0, 4);
@@ -60,7 +62,7 @@ function RecentCard({ overview, className = "" }: { overview: Overview; classNam
                 <span
                   className={`text-sm font-medium ${transaction.amount > 0 ? "text-gain" : ""}`}
                 >
-                  {formatMoney(transaction, transaction.currency, { sign: "both" })}
+                  {formatMoney(transaction, transaction.currency, locales, { sign: "both" })}
                 </span>
                 {transaction.conversion_amount !== null &&
                   transaction.conversion_decimals !== null && (
@@ -73,6 +75,7 @@ function RecentCard({ overview, className = "" }: { overview: Overview; classNam
                           decimals: transaction.conversion_decimals,
                         },
                         currency,
+                        locales,
                         { sign: "both" },
                       )}
                     </span>

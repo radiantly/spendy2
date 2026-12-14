@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { FaPlay } from "react-icons/fa6";
 import { Link } from "react-router";
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import { Card, drawnLineClass } from "./Card.tsx";
 import type { Overview } from "./loadOverview.ts";
@@ -93,10 +94,11 @@ function CategoryRow({
   onShow,
 }: CategoryRowProps) {
   const [expanded, setExpanded] = useState(false);
+  const locales = useCurrencyLocales();
   const subcategoriesId = useId();
   const { name, spent, subcategories } = category;
   const label = name ?? UNCATEGORIZED;
-  const shown = formatMoney(spent, currency, { whole: true });
+  const shown = formatMoney(spent, currency, locales, { whole: true });
   const expandable = subcategories.length > 0;
   const toggle = () => setExpanded(!expanded);
 
@@ -162,7 +164,7 @@ function CategoryRow({
         <ul id={subcategoriesId} className="flex flex-col gap-2.5 pb-4 pl-5.5">
           {subcategories.map((sub) => {
             const subLabel = sub.name ?? UNCATEGORIZED;
-            const subShown = formatMoney(sub.spent, currency, { whole: true });
+            const subShown = formatMoney(sub.spent, currency, locales, { whole: true });
             return (
               <li
                 key={keyOf(sub.name)}

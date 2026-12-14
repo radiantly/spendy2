@@ -1,3 +1,4 @@
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import { Eyebrow } from "./Card.tsx";
 import ConversionNote from "./ConversionNote.tsx";
@@ -30,6 +31,7 @@ type SpentCardProps = {
  */
 function SpentCard({ overview, pickedCurrency, onCurrencyChange, className = "" }: SpentCardProps) {
   const { period, currency, currencies, summary, previousSpent, categories, cumulative } = overview;
+  const locales = useCurrencyLocales();
   const top = categories.filter(({ name }) => name !== null).slice(0, TOP_CATEGORIES);
 
   return (
@@ -38,7 +40,7 @@ function SpentCard({ overview, pickedCurrency, onCurrencyChange, className = "" 
         <div className="flex flex-col gap-2.5">
           <Eyebrow>Spent · {period.name}</Eyebrow>
           <p className="font-display text-[clamp(3.5rem,8vw,5.5rem)] leading-[0.95] font-extrabold tracking-[-0.04em]">
-            {formatMoney(summary.spent, currency, { whole: true })}
+            {formatMoney(summary.spent, currency, locales, { whole: true })}
             {/* When it isn't only what's stored: some of it is by the exchange rates, or missing. */}
             <ConversionNote estimated={summary.estimated} skipped={summary.skipped} />
           </p>
@@ -65,7 +67,7 @@ function SpentCard({ overview, pickedCurrency, onCurrencyChange, className = "" 
                 <li key={name} className="flex items-baseline gap-2.5">
                   <span className="font-medium">{name}</span>
                   <span className="font-mono font-medium">
-                    {formatMoney(spent, currency, { whole: true })}
+                    {formatMoney(spent, currency, locales, { whole: true })}
                   </span>
                 </li>
               ))}

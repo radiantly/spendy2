@@ -6,6 +6,7 @@
 import { hasPatch, type TransactionRow } from "../../db/queries/transactions.ts";
 import { columns, type EditContext } from "./columns.ts";
 import { findName } from "./fields.ts";
+import type { CurrencyLocales } from "../../lib/money.ts";
 import type { MarkKind } from "./marks.ts";
 import type { TransactionChange } from "./TransactionsTable.tsx";
 
@@ -29,8 +30,8 @@ function shorten(text: string, max: number) {
 }
 
 /** What `row`'s cell for `field` shows, "none" if it's empty. */
-function shown(row: TransactionRow, field: Field) {
-  const text = columnOf(field).meta!.display(row);
+function shown(row: TransactionRow, field: Field, locales: CurrencyLocales) {
+  const text = columnOf(field).meta!.display(row, locales);
   return text === "" ? "none" : shorten(text, MAX_VALUE_LENGTH);
 }
 
@@ -64,7 +65,7 @@ export function describeEdit(
   rowOf: (id: string) => TransactionRow,
   context: EditContext,
 ) {
-  const { categories } = context;
+  const { categories, locales } = context;
   const [change] = changes;
   if (changes.length === 1 && change) {
     const before = rowOf(change.id);
@@ -72,8 +73,8 @@ export function describeEdit(
     const name = nameOf(before);
     const field = fieldName(change.field);
     if (change.field === "remarks") return `a change to the ${field} of ${name}`;
-    const from = shown(before, change.field);
-    const to = shown(after, change.field);
+    const from = shown(before, change.field, locales);
+    const to = shown(after, change.field, locales);
     // Where the amount reads the same, like an empty one (0), only the
     // currency shows the change.
     if (change.field === "amount" && from === to && before.currency !== after.currency)

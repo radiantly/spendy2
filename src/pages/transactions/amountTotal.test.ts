@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ListedTransaction } from "../../db/queries/transactions.ts";
 import type { Rates } from "../../lib/rates/rates.ts";
+import { READER_LOCALES } from "../../lib/money.ts";
 import { fill } from "../../lib/rates/reader.ts";
 import { chunkOf } from "../../test/rates.ts";
 import { amountTotalLabel, amountTotals } from "./amountTotal.ts";
@@ -226,7 +227,7 @@ describe("amountTotals", () => {
 
 describe("amountTotalLabel", () => {
   const labelOf = (amount: number, estimated = false, currency = "USD", decimals = 2) =>
-    amountTotalLabel({ currency, amount: { amount, decimals }, estimated });
+    amountTotalLabel({ currency, amount: { amount, decimals }, estimated }, READER_LOCALES);
 
   it("says money out without a sign, as the amounts are shown", () => {
     expect(labelOf(-123_456)).toBe("Total $1,234.56");

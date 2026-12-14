@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ListedTransaction, TransactionRow } from "../../db/queries/transactions.ts";
+import { READER_LOCALES } from "../../lib/money.ts";
 import { chunksFor, type Rates } from "../../lib/rates/rates.ts";
 import { fill } from "../../lib/rates/reader.ts";
 import { chunkOf } from "../../test/rates.ts";
@@ -209,7 +210,11 @@ describe("displayAmounts", () => {
 describe("displayAmountNote", () => {
   const ROW = transaction() as TransactionRow;
   const noteOf = (display: DisplayAmount | null) =>
-    displayAmountNote(ROW, { rowNumberOf: () => undefined, displayAmountOf: () => display });
+    displayAmountNote(ROW, {
+      locales: READER_LOCALES,
+      rowNumberOf: () => undefined,
+      displayAmountOf: () => display,
+    });
 
   it("is a stored conversion in brackets", () => {
     expect(
@@ -240,6 +245,7 @@ describe("displayAmountNote", () => {
   it("asks for the row's own amount", () => {
     const asked: TransactionRow[] = [];
     displayAmountNote(ROW, {
+      locales: READER_LOCALES,
       rowNumberOf: () => undefined,
       displayAmountOf: (row) => {
         asked.push(row);
@@ -260,6 +266,7 @@ describe("remarksNote", () => {
     remarksNote(
       { ...(transaction() as TransactionRow), ...overrides },
       {
+        locales: READER_LOCALES,
         rowNumberOf: (id) => (id === "t7" ? 7 : undefined),
         displayAmountOf: () => display,
       },

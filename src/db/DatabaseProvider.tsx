@@ -18,6 +18,7 @@ import { COUNT_TRANSACTIONS } from "./queries/transactions.ts";
 import { createQueryClient, databaseKey, refreshAfterWrites } from "./queryClient.ts";
 import { RemoteError } from "./rpc.ts";
 import { keepCategoriesInSync } from "./categories.ts";
+import { currencyLocalesQuery } from "./currencyLocales.ts";
 import { keepTransactionsInSync } from "./transactions.ts";
 
 /** For `useSyncExternalStore` while there's no database: nothing ever changes. */
@@ -137,38 +138,50 @@ function DatabaseProvider({
       }
     }
 
-    openDatabase(session).then(
-      (database) => {
-        if (cancelled) return database.close();
-        setState(ready(database));
-        void rememberRowNumberDigits(session.token, countTransactions(database));
-        // From when it's open: the server says the last part straight away, so
-        // anything saved while it opened is brought in.
-        stopWatching = watchDatabase(session.username, session.token, {
-          onLatestPart: (latestPart) => void catchUp(database, latestPart),
-          onSessionEnded: () => {
-            if (nothingToLose(database)) sessionEnded();
-          },
-        });
-        let { version } = database;
-        stopRetrying = database.subscribe(() => {
-          if (database.version === version) return;
-          version = database.version;
-          if (behind !== null) void catchUp(database, behind.latestPart);
-        });
-      },
-      (error: unknown) => {
-        if (cancelled) return;
-        if (isSessionEnded(error)) sessionEnded();
-        else setState({ status: "error", error });
-      },
-    );
+    openDatabase(session)
+      .then(async (database) => {
+        // Before it's shown as open, so the first amounts the pages show are
+        // in their currencies' locales. A failure is let go (see
+        // CurrencyLocalesProvider).
+        await queryClient.prefetchQuery(currencyLocalesQuery(database));
+        return database;
+      })
+      .then(
+        (database) => {
+          if (cancelled) {
+            // Nothing will show it: what was read from it goes with it.
+            queryClient.removeQueries({ queryKey: databaseKey(database) });
+            return database.close();
+          }
+          setState(ready(database));
+          void rememberRowNumberDigits(session.token, countTransactions(database));
+          // From when it's open: the server says the last part straight away, so
+          // anything saved while it opened is brought in.
+          stopWatching = watchDatabase(session.username, session.token, {
+            onLatestPart: (latestPart) => void catchUp(database, latestPart),
+            onSessionEnded: () => {
+              if (nothingToLose(database)) sessionEnded();
+            },
+          });
+          let { version } = database;
+          stopRetrying = database.subscribe(() => {
+            if (database.version === version) return;
+            version = database.version;
+            if (behind !== null) void catchUp(database, behind.latestPart);
+          });
+        },
+        (error: unknown) => {
+          if (cancelled) return;
+          if (isSessionEnded(error)) sessionEnded();
+          else setState({ status: "error", error });
+        },
+      );
     return () => {
       cancelled = true;
       stopWatching?.();
       stopRetrying?.();
     };
-  }, [session]);
+  }, [session, queryClient]);
 
   // While a database is the one shown, what's read from it is kept up to
   // date, and what's brought in from elsewhere is told. It closes, and its

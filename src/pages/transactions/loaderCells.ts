@@ -8,6 +8,7 @@
  */
 
 import type { TransactionRow } from "../../db/queries/transactions.ts";
+import { READER_LOCALES } from "../../lib/money.ts";
 import { addDays, today } from "../../lib/period.ts";
 import { columns } from "./columns.ts";
 
@@ -155,5 +156,6 @@ function madeUpTransaction(row: number, version: number) {
  */
 export function cellText(row: number, column: number, version: number) {
   if (randomFrom(SAYS_LOADING, row, column, version)() * LOADING_ONE_IN < 1) return LOADING;
-  return columns[column]!.meta!.display(madeUpTransaction(row, version));
+  // Before the currencies' locales are read: made up, they only need to look like amounts.
+  return columns[column]!.meta!.display(madeUpTransaction(row, version), READER_LOCALES);
 }

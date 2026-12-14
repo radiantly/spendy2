@@ -1,3 +1,4 @@
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import { Card } from "./Card.tsx";
 import type { Overview } from "./loadOverview.ts";
@@ -9,6 +10,7 @@ import type { Overview } from "./loadOverview.ts";
  */
 function AccountsCard({ overview, className = "" }: { overview: Overview; className?: string }) {
   const { accounts } = overview;
+  const locales = useCurrencyLocales();
 
   return (
     <Card title="Accounts" className={className}>
@@ -40,7 +42,10 @@ function AccountsCard({ overview, className = "" }: { overview: Overview; classN
                     <div key={label} className={amount === 0 ? "text-ink-muted" : color}>
                       <dt className="sr-only">{label}</dt>
                       <dd>
-                        {formatMoney(amount, account.currency, { whole: true, sign: "both" })}
+                        {formatMoney(amount, account.currency, locales, {
+                          whole: true,
+                          sign: "both",
+                        })}
                       </dd>
                     </div>
                   ))}

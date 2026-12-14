@@ -6,6 +6,7 @@ import { useDatabase } from "../../db/useDatabase.ts";
 import SettingsModal from "../settings/SettingsModal.tsx";
 import Header from "./Header.tsx";
 import { useHistoryKeys } from "./historyKeys.ts";
+import CurrencyLocalesProvider from "./CurrencyLocalesProvider.tsx";
 import SaveControls from "./SaveControls.tsx";
 import SharedViewProvider from "./SharedViewProvider.tsx";
 import { describeOpenError } from "./openError.ts";
@@ -152,15 +153,18 @@ function DatabasePages({ pages }: { pages: readonly ShellPage[] }) {
   // so its data loads in the background once the shown one's has started
   // (see the pages' usePrefetchQuery). Its effects are cleaned up, and run again when
   // it's shown.
-  // They share what they show (see SharedView).
+  // They share what they show (see SharedView), and format amounts in the
+  // currencies' locales (see CurrencyLocalesProvider).
   return (
-    <SharedViewProvider>
-      {pages.map(({ path, element }) => (
-        <Activity key={path} mode={matchPath(path, pathname) ? "visible" : "hidden"}>
-          {element}
-        </Activity>
-      ))}
-    </SharedViewProvider>
+    <CurrencyLocalesProvider>
+      <SharedViewProvider>
+        {pages.map(({ path, element }) => (
+          <Activity key={path} mode={matchPath(path, pathname) ? "visible" : "hidden"}>
+            {element}
+          </Activity>
+        ))}
+      </SharedViewProvider>
+    </CurrencyLocalesProvider>
   );
 }
 

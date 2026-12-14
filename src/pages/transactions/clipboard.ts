@@ -5,17 +5,23 @@
  */
 
 import type { TransactionRow } from "../../db/queries/transactions.ts";
+import type { CurrencyLocales } from "../../lib/money.ts";
 import type { TransactionColumnMeta } from "./columns.ts";
 
 /**
  * What a cell copies as: its edit text, with the prefix before it where
  * there's one, as `USD 1,234.50`. An empty cell is empty, prefix and all, as
- * it's cleared. A column that can't be edited copies what it shows.
+ * it's cleared. A column that can't be edited copies what it shows, amounts
+ * written in `locales`.
  */
-export function copyText(meta: TransactionColumnMeta, row: TransactionRow) {
+export function copyText(
+  meta: TransactionColumnMeta,
+  row: TransactionRow,
+  locales: CurrencyLocales,
+) {
   const { editor } = meta;
-  if (!editor) return meta.display(row);
-  const text = editor.editText(row);
+  if (!editor) return meta.display(row, locales);
+  const text = editor.editText(row, locales);
   return editor.prefix && text !== "" ? `${editor.prefix.editText(row)} ${text}` : text;
 }
 

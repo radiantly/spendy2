@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { compareNewestFirst, type ListedTransaction } from "../../db/queries/transactions.ts";
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import type { DisplayAmount } from "./displayAmount.ts";
 
@@ -150,6 +151,7 @@ function TransactionItem({
   display: DisplayAmount | null;
 }) {
   const { text, className } = label(transaction);
+  const locales = useCurrencyLocales();
 
   return (
     <div className="flex h-full items-center gap-3 border-b border-line px-4">
@@ -167,7 +169,7 @@ function TransactionItem({
       </div>
       <div className="flex shrink-0 flex-col items-end gap-0.5 font-mono">
         <span className={transaction.amount > 0 ? "text-gain" : ""}>
-          {formatMoney(transaction, transaction.currency, { sign: "in" })}
+          {formatMoney(transaction, transaction.currency, locales, { sign: "in" })}
         </span>
         {display !== null && <Conversion display={display} />}
       </div>
@@ -180,12 +182,13 @@ function TransactionItem({
  * about what the exchange rates make it (≈), or that it has neither.
  */
 function Conversion({ display: { currency, amount, estimated } }: { display: DisplayAmount }) {
+  const locales = useCurrencyLocales();
   return amount === null ? (
     <span className="font-sans text-xs text-warning">Not converted</span>
   ) : (
     <span className="text-xs text-ink-muted">
       {estimated && "≈ "}
-      {formatMoney(amount, currency, { sign: "in" })}
+      {formatMoney(amount, currency, locales, { sign: "in" })}
     </span>
   );
 }

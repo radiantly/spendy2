@@ -1,5 +1,5 @@
 const counted = (count: number) =>
-  `${count.toLocaleString("en-US")} foreign currency ${count === 1 ? "transaction" : "transactions"}`;
+  `${count.toLocaleString()} foreign currency ${count === 1 ? "transaction" : "transactions"}`;
 
 /**
  * What an amount's asterisk says (see ConversionNote): how many of the
@@ -9,7 +9,7 @@ const counted = (count: number) =>
  */
 export function conversionNote(estimated: number, skipped: number) {
   if (estimated > 0 && skipped > 0)
-    return `${counted(estimated)} automatically converted, ${skipped.toLocaleString("en-US")} left out (missing conversions)`;
+    return `${counted(estimated)} automatically converted, ${skipped.toLocaleString()} left out (missing conversions)`;
   if (estimated > 0) return `${counted(estimated)} automatically converted`;
   if (skipped > 0) return `${counted(skipped)} left out (missing conversions)`;
   return null;

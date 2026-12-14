@@ -7,7 +7,7 @@ import type {
   Currency,
   ListedTransaction,
 } from "../../db/queries/transactions.ts";
-import { addAmounts, formatMoney, type Amount } from "../../lib/money.ts";
+import { addAmounts, formatMoney, type Amount, type CurrencyLocales } from "../../lib/money.ts";
 import type { Rates } from "../../lib/rates/rates.ts";
 import { amountsIn, displayCurrencies } from "./displayAmount.ts";
 
@@ -74,6 +74,9 @@ export function amountTotals(
  * and `Total +$3.00` for money in, as the amounts it's of are shown. One
  * that's estimated is about that much: `Total ≈ $12.00`.
  */
-export function amountTotalLabel({ currency, amount, estimated }: AmountTotal) {
-  return `Total ${estimated ? "≈ " : ""}${formatMoney(amount, currency, { sign: "in" })}`;
+export function amountTotalLabel(
+  { currency, amount, estimated }: AmountTotal,
+  locales: CurrencyLocales,
+) {
+  return `Total ${estimated ? "≈ " : ""}${formatMoney(amount, currency, locales, { sign: "in" })}`;
 }

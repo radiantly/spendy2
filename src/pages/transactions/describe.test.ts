@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TransactionRow } from "../../db/queries/transactions.ts";
+import { READER_LOCALES } from "../../lib/money.ts";
 import {
   describeDelete,
   describeEdit,
@@ -25,6 +26,7 @@ const row = (overrides: Partial<TransactionRow> = {}): TransactionRow => ({
   ...overrides,
 });
 const CONTEXT = {
+  locales: READER_LOCALES,
   categories: ["Dining out", "Groceries"],
   accounts: ["Everyday Checking", "Savings"],
   currencies: [

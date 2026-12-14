@@ -45,7 +45,18 @@ export type CellEditing = {
    * the prefix its own input starts with, and that input's label (see
    * prefix.ts).
    */
-  prefix?: { text: string; label: string };
+  prefix?: {
+    text: string;
+    label: string;
+    /** The prefix the text starts written for: the cell's own, whatever the edit started with. */
+    textFor: string;
+    /**
+     * The text, written for prefix `from`, as written for `to` (see the
+     * columns' `rewrite`): put in the text's input as the prefix changes.
+     * Null while `to` isn't a prefix to write it for.
+     */
+    rewrite?: (text: string, from: string, to: string) => string | null;
+  };
   start: EditStart;
   /** Whether the edit was started by typing, rather than with the cell's own: the menu lists only matches. */
   typed: boolean;
@@ -256,6 +267,9 @@ function CellInput({
   const [text, setText] = useState(initialText);
   const hasPrefix = initialPrefix !== undefined;
   const [prefix, setPrefix] = useState(initialPrefix?.text ?? "");
+  // The prefix the text is written for (see `rewrite`): the last one it
+  // could be, as the prefix is typed.
+  const [textFor, setTextFor] = useState(initialPrefix?.textFor ?? "");
   // Started by typing, or changed since: either way, no longer what the
   // cell had.
   const modified = typed || text !== initialText || prefix !== (initialPrefix?.text ?? "");
@@ -292,12 +306,30 @@ function CellInput({
 
   const inputOf = (part: Part) => (part === "prefix" ? prefixRef : inputRef).current!;
 
-  function setPart(part: Part, value: string) {
-    if (part === "text") handleChange(value);
-    else {
-      setPrefix(value);
-      setError(null);
-    }
+  /**
+   * Sets the prefix, the text as it is (`currentText`) still written for
+   * the prefix before: rewritten as written for this one, if it can be (see
+   * `rewrite`).
+   */
+  function changePrefix(value: string, currentText = text) {
+    setPrefix(value);
+    setError(null);
+    const rewritten = initialPrefix?.rewrite?.(currentText, textFor, value);
+    if (rewritten == null) return;
+    setTextFor(value);
+    // Its input isn't the one being typed in, so no caret moves.
+    if (rewritten !== currentText) setText(rewritten);
+  }
+
+  /**
+   * Sets the prefix and the text together, as one change put both in (a
+   * paste of `EUR 1.234,50`): the text came with the prefix, so it's
+   * already written for it, and isn't rewritten.
+   */
+  function changeBoth(prefixValue: string, textValue: string) {
+    handleChange(textValue);
+    setPrefix(prefixValue);
+    setTextFor(prefixValue);
   }
 
   /**
@@ -316,11 +348,23 @@ function CellInput({
     const change = splitChange(part, before, input.value, input.selectionStart!);
     if (input.value !== change.value) input.value = change.value;
     input.setSelectionRange(...change.selection);
-    setPart(part, change.value);
-    if (change.other === "") return;
-    const other: Part = part === "prefix" ? "text" : "prefix";
-    setPart(other, change.other);
+    if (change.other === "") {
+      if (part === "text") handleChange(change.value);
+      else changePrefix(change.value);
+      return;
+    }
+
+    const [prefixValue, textValue] =
+      part === "prefix" ? [change.value, change.other] : [change.other, change.value];
+    // A text put in along with the prefix is written for it. Letters typed
+    // into the text alone leave it as it was: written for the prefix before.
+    if (part === "prefix" || change.value !== before) changeBoth(prefixValue, textValue);
+    else {
+      handleChange(textValue);
+      changePrefix(prefixValue, textValue);
+    }
     if (!change.switches) return;
+    const other: Part = part === "prefix" ? "text" : "prefix";
     const otherInput = inputOf(other);
     otherInput.focus();
     otherInput.value = change.other;

@@ -54,7 +54,7 @@ function TransactionsOverviewCard({
     <Card title="At a glance" className={className}>
       <dl className="grid grid-cols-2 gap-3">
         {counts.map(({ count, label, color, onShow }) => {
-          const shown = count.toLocaleString("en-US");
+          const shown = count.toLocaleString();
           return (
             <div key={label} className="flex flex-col-reverse justify-end gap-1">
               <dt className="text-sm text-ink-muted">

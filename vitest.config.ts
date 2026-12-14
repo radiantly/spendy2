@@ -147,7 +147,10 @@ export default defineConfig({
           setupFiles: ["src/test/setup.ts"],
           browser: {
             enabled: true,
-            provider: playwright(),
+            // Amounts without a locale of their own are formatted in the
+            // reader's (see `CurrencyLocales`): the same one wherever the
+            // tests run. Tests of other locales give them to the currencies.
+            provider: playwright({ contextOptions: { locale: "en-US" } }),
             headless: true,
             instances: [{ browser: "chromium" }, { browser: "firefox" }],
             commands: { mouse, touch, nextDownload, emulateMedia },

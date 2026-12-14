@@ -13,6 +13,8 @@ import { Toaster } from "sonner";
 import type { Edit } from "../../db/databaseContext.ts";
 import type { Moved } from "../../db/editHistory.ts";
 import type { Currency, EditedCell, TransactionRow } from "../../db/queries/transactions.ts";
+import { CurrencyLocalesContext } from "../../lib/currencyLocales.ts";
+import type { CurrencyLocales } from "../../lib/money.ts";
 import { mouse, pointIn } from "../../test/mouse.ts";
 import ActionBar from "./ActionBar.tsx";
 import type { DisplayAmount } from "./displayAmount.ts";
@@ -24,6 +26,8 @@ const ROW_COUNT = 100_000;
 const CATEGORIES = ["Dining out", "Groceries"];
 const ACCOUNTS = ["Everyday Checking", "Rewards Credit Card", "Savings"];
 const CURRENCIES: Currency[] = [
+  // Crypto: not ISO 4217's, stored to its own eight decimals.
+  { code: "DOGE", stored_decimals: 8 },
   { code: "EUR", stored_decimals: 2 },
   { code: "JPY", stored_decimals: 0 },
   { code: "USD", stored_decimals: 2 },
@@ -170,6 +174,12 @@ async function makeActive(text: string, column: number) {
 /** Renders the table and makes a cell active, without editing it. */
 async function activate(text: string, column: number) {
   await renderTable();
+  await makeActive(text, column);
+}
+
+/** `activate`, with amounts written in `locales`. */
+async function activateIn(locales: CurrencyLocales, text: string, column: number) {
+  await render(<CurrencyLocalesContext value={locales}>{table()}</CurrencyLocalesContext>);
   await makeActive(text, column);
 }
 
@@ -1346,6 +1356,124 @@ describe("TransactionsTable", () => {
 
       expect(currency().value).toBe("EUR");
       expect(amount().value).toBe("12.50");
+    });
+
+    describe("in crypto", () => {
+      const dogeRows = [
+        { ...rows[0]!, currency: "DOGE", amount: -12_345, decimals: 8 },
+        ...rows.slice(1, 10),
+      ];
+
+      it("shows an amount far smaller than a cent, with every decimal it's stored with", async () => {
+        await render(table(CATEGORIES, dogeRows));
+
+        await expect.element(page.getByText("0.00012345 DOGE")).toBeVisible();
+      });
+
+      it("edits it with every decimal, and keeps them", async () => {
+        await render(table(CATEGORIES, dogeRows));
+        await makeActive("Corner Market", AMOUNT);
+
+        await userEvent.keyboard("{F2}");
+        expect(amount().value).toBe("0.00012345");
+        await userEvent.keyboard("{Backspace}6{Enter}");
+
+        committed({ currency: "DOGE", amount: -12_346, decimals: 8 });
+      });
+
+      it("changes an amount's currency to it, in its decimals", async () => {
+        await activate("Corner Market", AMOUNT);
+
+        await userEvent.keyboard("DOGE0.000000015{Enter}");
+
+        committed({ currency: "DOGE", amount: -2, decimals: 8 });
+      });
+    });
+
+    describe("written in its currency's locale", () => {
+      const GERMAN_EUROS = new Map([["EUR", "de-DE"]]);
+
+      it("edits the number as the locale writes it, and reads it so", async () => {
+        await activateIn(new Map([["USD", "de-DE"]]), "Corner Market", AMOUNT);
+
+        await userEvent.keyboard("{F2}");
+        expect(amount().value).toBe("1.234,50");
+        await userEvent.keyboard("{Backspace}{Backspace}75{Enter}");
+
+        committed({ currency: "USD", amount: -123_475, decimals: 2 });
+      });
+
+      it("rewrites the number in the locale of the currency it changes to", async () => {
+        await activateIn(GERMAN_EUROS, "Corner Market", AMOUNT);
+
+        await userEvent.keyboard("EU");
+        expect(amount().value).toBe("1,234.50");
+        await userEvent.keyboard("R");
+        expect(amount().value).toBe("1.234,50");
+        await userEvent.keyboard("{Enter}");
+
+        committed({ currency: "EUR", amount: -123_450, decimals: 2 });
+      });
+
+      it("rewrites it back, through codes that aren't currencies", async () => {
+        await activateIn(GERMAN_EUROS, "Corner Market", AMOUNT);
+
+        await userEvent.keyboard("EUR{Backspace}");
+        expect(amount().value).toBe("1.234,50");
+        await userEvent.keyboard("{Backspace}{Backspace}U");
+        expect(amount().value).toBe("1,234.50");
+      });
+
+      it("rewrites it as the row's own currency's while the code is empty", async () => {
+        await activateIn(GERMAN_EUROS, "Corner Market", AMOUNT);
+
+        await userEvent.keyboard("EUR{Backspace}{Backspace}{Backspace}");
+
+        expect(amount().value).toBe("1,234.50");
+      });
+
+      it("reads a currency and number pasted into the number as written for that currency", async () => {
+        await activateIn(GERMAN_EUROS, "Corner Market", AMOUNT);
+        await userEvent.keyboard("{F2}");
+
+        await amountInput().fill("EUR 1.234,50");
+        expect([currency().value, amount().value]).toEqual(["EUR", "1.234,50"]);
+        await userEvent.keyboard("{Enter}");
+
+        committed({ currency: "EUR", amount: -123_450, decimals: 2 });
+      });
+
+      it("keeps a decimal point typed last as the currency changes", async () => {
+        await activateIn(GERMAN_EUROS, "Corner Market", AMOUNT);
+        await userEvent.keyboard("{F2}{Control>}a{/Control}12.");
+
+        await userEvent.click(currencyInput());
+        await userEvent.keyboard("{Control>}a{/Control}EUR");
+        expect(amount().value).toBe("12,");
+        await userEvent.click(amountInput());
+        await userEvent.keyboard("{End}5{Enter}");
+
+        committed({ currency: "EUR", amount: -1250, decimals: 2 });
+      });
+
+      it("rewrites what's typed into the number, before the currency changes", async () => {
+        await activateIn(GERMAN_EUROS, "Corner Market", AMOUNT);
+        await userEvent.keyboard("{F2}");
+        await userEvent.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}9.5");
+
+        await userEvent.click(currencyInput());
+        await userEvent.keyboard("{Control>}a{/Control}EUR{Enter}");
+
+        committed({ currency: "EUR", amount: -12_950, decimals: 2 });
+      });
+
+      it("reads a number typed after the currency changed in the new one's locale", async () => {
+        await activateIn(GERMAN_EUROS, "Corner Market", AMOUNT);
+
+        await userEvent.keyboard("EUR12,5{Enter}");
+
+        committed({ currency: "EUR", amount: -1250, decimals: 2 });
+      });
     });
 
     it("doesn't commit the same currency typed in another case", async () => {
@@ -5553,6 +5681,18 @@ describe("pasting", () => {
       "t1 counterparty",
       "t1 category",
       "t2 counterparty",
+    ]);
+  });
+
+  it("reads a pasted amount in the locale of its currency, or of the row's for a number alone", async () => {
+    await activateIn(new Map([["EUR", "de-DE"]]), "Corner Market", AMOUNT);
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+
+    await paste("EUR 1.234,50\n+1,234.5");
+
+    expect(onCommit).toHaveBeenCalledWith([
+      { id: "t0", field: "amount", patch: { currency: "EUR", amount: -123_450, decimals: 2 } },
+      { id: "t1", field: "amount", patch: usd(12_345_000, 4) },
     ]);
   });
 

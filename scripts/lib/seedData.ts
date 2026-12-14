@@ -24,6 +24,22 @@ const BROKERAGE: Account = {
   identifier: "••7730",
 };
 
+/**
+ * Holds Dogecoin, so there's crypto: a currency the currencies table
+ * doesn't have (it's added with it), with amounts far smaller than a cent,
+ * and no exchange rates for it. Spent and bought in it alone, so it has no
+ * display currency.
+ */
+const CRYPTO_WALLET: Account = {
+  name: "Crypto Wallet",
+  currency: null,
+  type: "Wallet",
+  identifier: null,
+};
+
+/** Dogecoin, stored to its own eight decimals, and about how much of it a dollar buys. */
+const DOGE = { code: "DOGE", decimals: 8, perDollar: 6 } as const;
+
 /** What the brokerage trades in each currency, and about how much of it a dollar buys. */
 const MARKETS = [
   { currency: "USD", perDollar: 1, tickers: ["AAPL", "MSFT", "VTI"] },
@@ -120,6 +136,10 @@ export function generateTestData(
   const rand = random(42);
   const pick = <T>(items: readonly T[]) => items[Math.floor(rand() * items.length)]!;
   const between = (min: number, max: number) => min + rand() * (max - min);
+  db.exec({
+    sql: "INSERT INTO currencies (code, stored_decimals) VALUES (?, ?)",
+    bind: [DOGE.code, DOGE.decimals],
+  });
   const storedDecimals = new Map(
     db.selectArrays("SELECT code, stored_decimals FROM currencies") as [string, number][],
   );
@@ -128,14 +148,19 @@ export function generateTestData(
     Math.round(value * 10 ** storedDecimals.get(currency)!);
 
   db.transaction(() => {
-    for (const account of brokerage ? [...ACCOUNTS, BROKERAGE] : ACCOUNTS)
+    for (const account of [...ACCOUNTS, CRYPTO_WALLET, ...(brokerage ? [BROKERAGE] : [])])
       db.exec({
         sql: "INSERT INTO accounts VALUES (?, ?, ?, ?)",
         bind: [account.name, account.currency, account.type, account.identifier],
       });
 
     const parents = [
-      ...new Set([...SPENDING.map((c) => c.parent), "Income", ...(brokerage ? ["Investing"] : [])]),
+      ...new Set([
+        ...SPENDING.map((c) => c.parent),
+        "Income",
+        "Crypto",
+        ...(brokerage ? ["Investing"] : []),
+      ]),
     ];
     for (const parent of parents)
       db.exec({ sql: "INSERT INTO categories VALUES (?, NULL)", bind: [parent] });
@@ -183,6 +208,8 @@ export function generateTestData(
           value: number;
           counterparty: string;
           category: string | null;
+          /** Its amount in dollars, stored as a conversion. */
+          dollars?: number;
         };
         if (kind < 0.02) {
           row = {
@@ -209,7 +236,9 @@ export function generateTestData(
             counterparty: "Transfer to High-Yield Savings",
             category: null,
           };
-        } else if (brokerage && kind < 0.08) {
+        } else if (kind < 0.06) {
+          row = cryptoActivity();
+        } else if (brokerage && kind < 0.09) {
           row = brokerageActivity();
         } else {
           const spending = pick(SPENDING);
@@ -243,6 +272,8 @@ export function generateTestData(
           .stepReset();
         if (row.account.currency === "EUR")
           insertConversion.bind([id, "USD", amount(row.value * 1.09, "USD")]).stepReset();
+        if (row.dollars !== undefined)
+          insertConversion.bind([id, "USD", amount(row.dollars, "USD")]).stepReset();
       }
     } finally {
       insert.finalize();
@@ -250,6 +281,26 @@ export function generateTestData(
       insertSource.finalize();
     }
   });
+
+  /**
+   * Dogecoin bought, or spent, from the crypto wallet. About half say what
+   * they came to in dollars: the rest have no conversion, and no rates to
+   * make one from.
+   */
+  function cryptoActivity() {
+    const bought = rand() < 0.3;
+    const dollars = bought ? between(20, 500) : -between(0.01, 40);
+    return {
+      account: CRYPTO_WALLET,
+      currency: DOGE.code,
+      value: dollars * DOGE.perDollar,
+      counterparty: bought
+        ? "Buy DOGE"
+        : pick(["Shiba Snacks", "Moon Merch", "Tip jar", "Network fee"]),
+      category: "Crypto",
+      dollars: rand() < 0.5 ? dollars : undefined,
+    };
+  }
 
   /** A trade, dividend, fee or deposit in the brokerage account. */
   function brokerageActivity() {

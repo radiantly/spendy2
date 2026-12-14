@@ -1,3 +1,4 @@
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import { Card } from "./Card.tsx";
 import { CHART_MONTHS, type Overview } from "./loadOverview.ts";
@@ -15,8 +16,9 @@ function IncomeSpendingCard({
   className?: string;
 }) {
   const { months, currency } = overview;
+  const locales = useCurrencyLocales();
   const most = Math.max(...months.flatMap(({ income, spent }) => [income, spent]));
-  const money = (amount: number) => formatMoney(amount, currency, { whole: true });
+  const money = (amount: number) => formatMoney(amount, currency, locales, { whole: true });
 
   return (
     <Card

@@ -17,6 +17,7 @@ import {
   type Transactions,
 } from "../../db/transactions.ts";
 import { useOpenDatabase } from "../../db/useDatabase.ts";
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { useBreakpoint } from "../../hooks/useBreakpoint.ts";
 import { download } from "../../lib/download.ts";
 import { today } from "../../lib/period.ts";
@@ -97,6 +98,8 @@ function TransactionsPage() {
   const canUndo = useSyncExternalStore(history.subscribeToStacks, () => history.canUndo);
   const canRedo = useSyncExternalStore(history.subscribeToStacks, () => history.canRedo);
   const undoOrRedo = useUndoRedo(history);
+  // For describing edits, amounts as the cells show them.
+  const locales = useCurrencyLocales();
   // The table's columns fit from md; narrower, the transactions are a list.
   const tableFits = useBreakpoint("md");
   // How the table's header menus sort and filter the transactions: the
@@ -194,7 +197,7 @@ function TransactionsPage() {
   const commit = (changes: readonly TransactionChange[]) => {
     if (changes.length === 0) return;
     // Described as the rows are before it.
-    const description = describeEdit(changes, transactionOf, { ...names, currencies });
+    const description = describeEdit(changes, transactionOf, { ...names, currencies, locales });
     commitTransactions(queryClient, database, history, changes, description).catch(
       (error: unknown) => {
         toast.error(

@@ -202,6 +202,37 @@ describe("migrate", () => {
   });
 });
 
+describe("migration 2, currencies' locales", () => {
+  beforeEach(() => {
+    migrate(db, MIGRATIONS, 1);
+    db.exec(`
+      INSERT INTO currencies VALUES ('XBT', 8);
+      UPDATE currencies SET stored_decimals = 4 WHERE code = 'INR';
+      INSERT INTO accounts VALUES ('wallet', 'XBT', 'Wallet', NULL);
+      INSERT INTO sources (hash, remarks) VALUES (${SOURCE_HASH_SQL}, 'statement.csv');
+      INSERT INTO transactions (sort_key, id, source, account_name, amount, currency, counterparty, naive_date)
+      VALUES (1, '${T1}', ${SOURCE_HASH_SQL}, 'wallet', 1, 'XBT', 'Exchange', '2026-10-10');
+      INSERT INTO conversions VALUES ('${T1}', 'INR', 5000);
+    `);
+    migrate(db, MIGRATIONS, 2);
+  });
+
+  it("keeps the user's own currencies and changed decimals", () => {
+    expect(
+      db.selectArrays("SELECT * FROM currencies WHERE code IN ('XBT', 'INR') ORDER BY code"),
+    ).toEqual([
+      ["INR", 4, "en-IN"],
+      ["XBT", 8, null],
+    ]);
+  });
+
+  it("keeps what refers to the currencies", () => {
+    expect(db.selectValue("SELECT display_currency FROM accounts")).toBe("XBT");
+    expect(db.selectValue("SELECT currency FROM transactions")).toBe("XBT");
+    expect(db.selectValue("SELECT currency FROM conversions")).toBe("INR");
+  });
+});
+
 describe("schema", () => {
   beforeEach(() => {
     migrate(db, MIGRATIONS);
@@ -279,15 +310,30 @@ describe("schema", () => {
     ]);
   });
 
+  it("formats the currencies that group digits in lakhs in en-IN, and the rest in the reader's locale", () => {
+    expect(
+      db.selectArrays("SELECT code, locale FROM currencies WHERE locale IS NOT NULL ORDER BY code"),
+    ).toEqual([
+      ["BDT", "en-IN"],
+      ["BTN", "en-IN"],
+      ["INR", "en-IN"],
+      ["NPR", "en-IN"],
+    ]);
+  });
+
   it.each([
-    ["a currency's code", "INSERT INTO currencies VALUES ('', 2)"],
-    ["a currency's stored decimals", "INSERT INTO currencies VALUES ('XBT', -1)"],
+    ["a currency's code", "INSERT INTO currencies (code, stored_decimals) VALUES ('', 2)"],
+    [
+      "a currency's stored decimals",
+      "INSERT INTO currencies (code, stored_decimals) VALUES ('XBT', -1)",
+    ],
+    ["a currency's locale", "INSERT INTO currencies VALUES ('XBT', 8, '')"],
   ])("rejects an invalid value for %s", (_, sql) => {
     expect(() => db.exec(sql)).toThrow("CHECK constraint");
   });
 
   it("allows a currency of the user's own", () => {
-    db.exec("INSERT INTO currencies VALUES ('XBT', 8)");
+    db.exec("INSERT INTO currencies (code, stored_decimals) VALUES ('XBT', 8)");
     insertTransaction({ currency: "XBT", amount: 1 });
 
     expect(db.selectValue("SELECT count(*) FROM transactions")).toBe(1);

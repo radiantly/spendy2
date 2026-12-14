@@ -1,5 +1,6 @@
 import { area, line } from "d3-shape";
 import { scaleLinear } from "d3-scale";
+import { useCurrencyLocales } from "../../lib/currencyLocales.ts";
 import { formatMoney } from "../../lib/money.ts";
 import { daysIn, formatDay, formatMonth } from "../../lib/period.ts";
 import type { CumulativePoint } from "./shape.ts";
@@ -24,6 +25,7 @@ type CumulativeChartProps = {
 /** Spending added up day by day over the period, as an area under a line. */
 function CumulativeChart({ points, currency }: CumulativeChartProps) {
   const total = points.at(-1)!.total;
+  const locales = useCurrencyLocales();
   const x = scaleLinear()
     .domain([0, points.length - 1])
     .range([0, WIDTH]);
@@ -54,7 +56,7 @@ function CumulativeChart({ points, currency }: CumulativeChartProps) {
         // Stretched across only: the height is the chart's own.
         preserveAspectRatio="none"
         role="img"
-        aria-label={`Spending added up from ${formatDay(first)} to ${formatDay(last)}, reaching ${formatMoney(total, currency, { whole: true })}`}
+        aria-label={`Spending added up from ${formatDay(first)} to ${formatDay(last)}, reaching ${formatMoney(total, currency, locales, { whole: true })}`}
         className="block w-full overflow-visible"
         style={{ height: HEIGHT }}
       >
