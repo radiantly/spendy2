@@ -1,3 +1,4 @@
+import { cors } from "hono/cors";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import pkg from "../../package.json" with { type: "json" };
 import users from "./routes/users/index.ts";
@@ -6,6 +7,17 @@ import { rewindTag } from "./routes/users/rewind.ts";
 import auth, { authTag } from "./routes/auth.ts";
 
 const app = new OpenAPIHono<{ Bindings: Env }>().basePath("/api");
+
+app.use(
+  "*",
+  cors({
+    origin: "*",
+    allowMethods: ["GET", "POST", "PUT"],
+    allowHeaders: ["Authorization", "Content-Type", "If-Match", "If-None-Match"],
+    exposeHeaders: ["ETag"],
+    maxAge: 86400,
+  }),
+);
 
 app.openAPIRegistry.registerComponent("securitySchemes", "bearerAuth", {
   type: "http",
